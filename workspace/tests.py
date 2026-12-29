@@ -404,3 +404,24 @@ class PlanningTests(TestCase):
         task.refresh_from_db(); done.refresh_from_db()
         self.assertIsNone(task.sprint_id)
         self.assertEqual(done.sprint_id,sprint.pk)
+
+class NamingTests(TestCase):
+    TITLE="MallardDesk – Projects, tasks and docs</title>"
+    def test_title_says_what_the_app_does(self):
+        user=get_user_model().objects.create_user("owner")
+        self.assertContains(self.client.get("/login/"),"<title>"+self.TITLE)
+        space=Space.objects.create(name="Operations")
+        Membership.objects.create(space=space,user=user,role="owner")
+        project=Project.objects.create(space=space,name="Infrastructure")
+        self.client.force_login(user)
+        self.assertContains(self.client.get(f"/projects/{project.pk}/"),"<title>Infrastructure · "+self.TITLE)
+
+    def test_rename_keeps_a_chosen_site_name(self):
+        from importlib import import_module
+        from django.apps import apps
+        from .models import SiteConfiguration
+        rename=import_module("workspace.migrations.0010_rename_to_mallarddesk").rename("Workstead","MallardDesk")
+        for before,after in (("Workstead","MallardDesk"),("Customer workspace","Customer workspace")):
+            SiteConfiguration.objects.update_or_create(pk=1,defaults={"name":before})
+            rename(apps,None)
+            self.assertEqual(SiteConfiguration.objects.get(pk=1).name,after)

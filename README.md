@@ -1,7 +1,7 @@
-# Workstead
+# MallardDesk
 
 [![Python](https://img.shields.io/badge/Python-3.12-blue?logo=python)](https://python.org) [![Django](https://img.shields.io/badge/Django-5.2-092E20?logo=django)](https://djangoproject.com) [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-blue?logo=postgresql)](https://postgresql.org) [![Docker](https://img.shields.io/badge/Docker-Compose-blue?logo=docker)](https://docs.docker.com/compose/)
-[![CI](https://github.com/drakeg/workstead/actions/workflows/ci.yml/badge.svg)](https://github.com/drakeg/workstead/actions/workflows/ci.yml) [![Issues](https://img.shields.io/github/issues/drakeg/workstead)](https://github.com/drakeg/workstead/issues) [![PRs](https://img.shields.io/github/issues-pr/drakeg/workstead)](https://github.com/drakeg/workstead/pulls)
+[![CI](https://github.com/drakeg/mallarddesk/actions/workflows/ci.yml/badge.svg)](https://github.com/drakeg/mallarddesk/actions/workflows/ci.yml) [![Issues](https://img.shields.io/github/issues/drakeg/mallarddesk)](https://github.com/drakeg/mallarddesk/issues) [![PRs](https://img.shields.io/github/issues-pr/drakeg/mallarddesk)](https://github.com/drakeg/mallarddesk/pulls)
 
 Self-hosted project management and knowledge workspace.
 
@@ -23,4 +23,4 @@ Status: Sprint 1 foundation merged; full project workspace and knowledge managem
 
 ## Paperclip and ecosystem integration
 
-Workstead exposes an optional, versioned task API with workspace-scoped bearer credentials. See [integration contract](docs/ECOSYSTEM_INTEGRATION.md) for setup, isolation, replay protection and limitations. Paperclip, Tickets, Hindsight and GitHub remain independently operated; no integration is enabled by default.
+MallardDesk exposes an optional, versioned task API with workspace-scoped bearer credentials. See [integration contract](docs/ECOSYSTEM_INTEGRATION.md) for setup, isolation, replay protection and limitations. Paperclip, Tickets, Hindsight and GitHub remain independently operated; no integration is enabled by default.
