@@ -9,10 +9,10 @@ Status: ready = actionable; planned = dependency not complete. IDs map to SPRINT
 | WS-102 | P1 | Ready | Task metadata, assignments, history and detail | WS-101 |
 | WS-103 | P1 | Done | Persistent board ordering, list, filters | WS-102 |
 | WS-104 | P1 | Done | Navigation, branding, command palette | WS-101 |
-| KB-201 | P1 | Planned | Knowledge hierarchy | Sprint 1 |
-| KB-202 | P1 | Planned | Document editing and attachments | KB-201 |
-| KB-203 | P1 | Planned | Revisions and publishing | KB-202 |
-| KB-204 | P1 | Planned | Search and cross-links | KB-203 |
+| KB-201 | P1 | Done | Knowledge hierarchy | Sprint 1 |
+| KB-202 | P1 | In progress | Markdown editing (done); attachments and Mermaid | KB-201 |
+| KB-203 | P1 | In progress | Compare and restore (done); templates, drafts and publishing | KB-202 |
+| KB-204 | P1 | Done | Search and cross-links | KB-203 |
 | AG-301 | P1 | Planned | Epics, dependencies, custom workflows | Sprint 2 |
 | AG-302 | P1 | Planned | Sprint lifecycle | AG-301 |
 | AG-303 | P2 | Planned | Delivery reports | AG-302 |
@@ -30,7 +30,8 @@ Status: ready = actionable; planned = dependency not complete. IDs map to SPRINT
 - Django admin is global staff administration, not delegated workspace administration.
 - Browser checks are run by hand with Playwright; they are not in CI yet. No screen reader test has been done.
 - No password reset: without an email service, the site administrator sets a new password in Administration.
-- Tasks, pages and projects can't be deleted, only archived with their project.
+- Tasks, pages and projects can't be deleted. Pages and projects can be archived; tasks only with their project.
+- Pages are listed by title; there is no hand-made order yet.
 - License decision and dependency license review outstanding.
 
 Triage new defects by customer impact, security and reproducibility. Record acceptance criteria and evidence before closing.

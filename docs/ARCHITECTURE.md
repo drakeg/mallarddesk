@@ -1,6 +1,6 @@
 # Architecture
 
-Current: Django 5.2 server-rendered templates and CSS, Python 3.12 container, PostgreSQL 17 Compose default, SQLite fallback for local tests. Django sessions and CSRF middleware. Models: Space → Project → Task; Membership joins user to Space with owner/admin/member/viewer role. Current views scope projects by membership and writes by role. Global staff admin is separate from tenant administration.
+Current: Django 6.1 server-rendered templates and CSS, Python 3.14 container, PostgreSQL 17 Compose default, SQLite fallback for local tests. Django sessions and CSRF middleware. Models: Space → Project → Task and KnowledgePage; pages nest by parent, link to tasks, and keep immutable KnowledgeRevisions; `workspace/markup.py` renders Markdown; Membership joins user to Space with owner/admin/member/viewer role. Current views scope projects by membership and writes by role. Global staff admin is separate from tenant administration.
 
 Target: modular Django application with explicit authorization services, project and knowledge modules, versioned API, integration workers and storage adapters. Introduce client-side components where workflows require them; React is an option, not an implemented dependency. Keep deployment independent of hosting vendors.
 

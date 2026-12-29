@@ -55,3 +55,14 @@ Unreleased: finished workspace management.
 - Shorter account forms, and iPhones no longer zoom in when you tap a sign-in field.
 - API: archived projects are left out of the project list and refuse new tasks and pages with 403. Updates to their existing tasks still work, so linked tasks stay in step.
 - Migration 0011 adds two empty columns and the invitation table. Existing data is not changed.
+
+Unreleased: documentation workspace.
+- Pages are written in Markdown, with a formatting toolbar, a preview, tables, checklists and code blocks. Existing plain-text pages keep their line breaks. Task descriptions are formatted for viewers too.
+- Pages can sit inside other pages, with a page tree, breadcrumbs and moving.
+- See what changed since any earlier version and restore it. Restoring adds a new version, so nothing is lost.
+- Link tasks and pages from either side. Typing `#12` or `[[Page title]]` links as well, and still works after a page is renamed. Pages list what links to them.
+- Archive a page with everything inside it, and bring it back. Download any page as Markdown.
+- Opening a page now shows it for reading; editing has its own address ending in `/edit/`. Links to pages are unchanged.
+- Fixed: after a "someone else saved" warning, saving again could replace the newer version.
+- API: pages gain `parent_id`, `task_ids` and `archived`. A PATCH that changes neither title nor body no longer raises the version.
+- Migration 0012 adds empty columns and one table. Existing data is not changed, and the previous release keeps working on the new database.

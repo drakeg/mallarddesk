@@ -66,6 +66,10 @@ class KnowledgePage(models.Model):
     body = models.TextField(blank=True)
     updated = models.DateTimeField(auto_now=True)
     version = models.PositiveIntegerField(default=1)
+    parent = models.ForeignKey("self",on_delete=models.SET_NULL,null=True,blank=True,related_name="children")
+    # Archiving a page takes the pages under it along, all with the same time.
+    archived = models.DateTimeField(null=True,blank=True)
+    tasks = models.ManyToManyField(Task,blank=True,related_name="pages")
 
 class KnowledgeRevision(models.Model):
     page = models.ForeignKey(KnowledgePage,on_delete=models.CASCADE,related_name="revisions")
@@ -73,6 +77,8 @@ class KnowledgeRevision(models.Model):
     title = models.CharField(max_length=200)
     body = models.TextField(blank=True)
     author = models.CharField(max_length=150)
+    # The database default lets the previous release keep saving while a new one is deployed.
+    note = models.CharField(max_length=100,blank=True,default="",db_default="")
     created = models.DateTimeField(auto_now_add=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=["page","version"],name="unique_knowledge_revision")]

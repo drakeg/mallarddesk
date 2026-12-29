@@ -47,11 +47,21 @@ def board(request,pk):
         "kept":kept.urlencode(),"query_string":request.GET.urlencode(),"list_view":request.GET.get("view")=="list"})
 def split_labels(text):
     return [label.strip() for label in text.split(",") if label.strip()]
+def task_context(project,task,write):
+    """A task with its documentation: pages linked to it, and pages that mention its number."""
+    context={"project":project,"task":task,"write":write}
+    if task.pk:
+        from .markup import pages_naming_task, render as markdown
+        linked=list(task.pages.filter(archived__isnull=True).order_by("title","pk"))
+        context|={"linked_pages":linked,"mentions":[p for p in pages_naming_task(task) if p not in linked],
+            "other_pages":project.pages.filter(archived__isnull=True).exclude(tasks=task).order_by("title","pk").only("pk","title") if write else [],
+            "description":"" if write else markdown(task.description,project)}
+    return context
 @login_required
 def edit(request,pk,task_id=None):
     project=get_object_or_404(projects(request.user),pk=pk)
     if not writable(request.user,project):
-        if task_id and request.method=="GET": return render(request,"task_read.html",{"project":project,"task":get_object_or_404(project.task_set,pk=task_id)})
+        if task_id and request.method=="GET": return render(request,"task_read.html",task_context(project,get_object_or_404(project.task_set,pk=task_id),False))
         return HttpResponseForbidden()
     task=get_object_or_404(project.task_set,pk=task_id) if task_id else Task(project=project)
     form=TaskForm(request.POST or None,instance=task)
@@ -61,7 +71,7 @@ def edit(request,pk,task_id=None):
             saved=form.save()
             TaskEvent.objects.create(task=saved,actor=request.user,action="Updated task" if task_id else "Created task")
         return redirect("board",pk=pk)
-    return render(request,"edit.html",{"form":form,"project":project,"task":task})
+    return render(request,"edit.html",{"form":form,**task_context(project,task,True)})
 @login_required
 @require_POST
 def move(request,pk,task_id):
