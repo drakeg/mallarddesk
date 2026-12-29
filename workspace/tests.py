@@ -373,3 +373,34 @@ class ConnectTests(TestCase):
         self.client.force_login(self.owner)
         task=Task.objects.create(project=Project.objects.create(space=self.space,name='Site'),title='Launch',due=date(2027,1,5))
         self.assertContains(self.client.get(f'/projects/{task.project_id}/tasks/{task.pk}/'),'<input type="date" name="due" value="2027-01-05" id="id_due">',html=True)
+
+class PlanningTests(TestCase):
+    def test_sprint_lifecycle_and_isolation(self):
+        from .models import Sprint
+        owner=get_user_model().objects.create_user("planner")
+        viewer=get_user_model().objects.create_user("observer")
+        space=Space.objects.create(name="Planning")
+        Membership.objects.create(space=space,user=owner,role="owner")
+        Membership.objects.create(space=space,user=viewer,role="viewer")
+        project=Project.objects.create(space=space,name="Pilot")
+        other=Project.objects.create(space=Space.objects.create(name="Other"),name="Private")
+        task=Task.objects.create(project=project,title="Open")
+        done=Task.objects.create(project=project,title="Finished",status="done")
+        self.client.force_login(owner)
+        base=f"/projects/{project.pk}/planning/"
+        data={"name":"Pilot sprint","goal":"Ship","starts":"2027-01-01","ends":"2027-01-14"}
+        self.assertEqual(self.client.post(base+"new/",{**data,"ends":"2026-01-01"}).status_code,400)
+        self.assertEqual(self.client.post(base+"new/",data).status_code,302)
+        sprint=Sprint.objects.get()
+        for item in (task,done):
+            self.assertEqual(self.client.post(base+f"tasks/{item.pk}/",{"sprint":sprint.pk}).status_code,302)
+        self.assertContains(self.client.get(base),"Pilot sprint")
+        self.assertEqual(self.client.get(f"/projects/{other.pk}/planning/").status_code,404)
+        self.assertEqual(self.client.post(base+f"{sprint.pk}/",{"state":"active"}).status_code,302)
+        self.client.force_login(viewer)
+        self.assertEqual(self.client.post(base+f"{sprint.pk}/",{"state":"closed"}).status_code,403)
+        self.client.force_login(owner)
+        self.assertEqual(self.client.post(base+f"{sprint.pk}/",{"state":"closed"}).status_code,302)
+        task.refresh_from_db(); done.refresh_from_db()
+        self.assertIsNone(task.sprint_id)
+        self.assertEqual(done.sprint_id,sprint.pk)

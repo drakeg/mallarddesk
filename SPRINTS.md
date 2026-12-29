@@ -63,3 +63,5 @@ Ecosystem hardening increment: cursor pagination/filtering, credential expiry, r
 Agent knowledge increment: project documentation UI, search, scoped agent read/write API, immutable revision history and stale-write protection. Remaining: hierarchy, rich editing, restore, project planning API, installable Paperclip adapter and live Tickets integration.
 
 Linked tasks increment: link, unlink and changed-task API calls, and Paperclip task numbers on the board. The Workstead app for Paperclip keeps a linked pair open or closed together. Remaining: signed webhooks, so a hosted Paperclip hears of a change at once.
+
+Planning increment: browser sprint creation, dated goals, backlog assignment, start/close lifecycle and unfinished-task carryover. Remaining: planning API, estimates, dependencies, sprint reports and browser verification.
