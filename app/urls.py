@@ -25,3 +25,8 @@ urlpatterns += [path("connect/",connect.approve,name="connect"),path("api/v1/con
 
 from workspace import planning
 urlpatterns += [path("projects/<int:pk>/planning/",planning.index,name="planning"),path("projects/<int:pk>/planning/new/",planning.create,name="sprint_create"),path("projects/<int:pk>/planning/tasks/<int:task_id>/",planning.assign,name="sprint_assign"),path("projects/<int:pk>/planning/<int:sprint_id>/",planning.transition,name="sprint_transition")]
+
+from workspace import manage, search, team
+urlpatterns += [path("spaces/<int:pk>/invite/",team.invite,name="invite"),path("spaces/<int:pk>/invite/<int:invitation_id>/cancel/",team.invite_cancel,name="invite_cancel"),path("spaces/<int:pk>/members/<int:member_id>/role/",team.member_role,name="member_role"),path("join/<str:token>/",team.join,name="join")]
+urlpatterns += [path("projects/<int:pk>/settings/",manage.project_settings,name="project_settings"),path("projects/<int:pk>/archive/",manage.project_archive,name="project_archive"),path("spaces/<int:pk>/settings/",manage.space_settings,name="space_settings"),path("spaces/<int:pk>/archive/",manage.space_archive,name="space_archive")]
+urlpatterns += [path("account/",manage.account,name="account"),path("search/",search.search,name="search")]

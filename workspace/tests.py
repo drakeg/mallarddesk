@@ -125,7 +125,7 @@ class TaskMetadataTests(WorkspaceTests):
         task.refresh_from_db()
         other.refresh_from_db()
         self.assertLess(other.position,task.position)
-        self.assertTrue(other.events.exists())
+        self.assertFalse(other.events.exists())
         self.assertContains(self.client.get(f"/projects/{self.project.pk}/?view=list&q=ops"),"Assigned")
         self.assertNotContains(self.client.get(f"/projects/{self.project.pk}/?view=list&q=ops"),"Second")
         self.membership.role="viewer"
@@ -428,3 +428,210 @@ class NamingTests(TestCase):
             SiteConfiguration.objects.update_or_create(pk=1,defaults={"name":before})
             rename(apps,None)
             self.assertEqual(SiteConfiguration.objects.get(pk=1).name,after)
+
+class TeamTests(TestCase):
+    PASSWORD="Strong-invite-987!"
+    def setUp(self):
+        users=get_user_model().objects
+        self.owner,self.admin,self.member,self.outsider=(users.create_user(n) for n in ("owner","admin","member","outsider"))
+        self.space=Space.objects.create(name="Operations")
+        self.roles={u:Membership.objects.create(space=self.space,user=u,role=u.username) for u in (self.owner,self.admin,self.member)}
+        self.base=f"/spaces/{self.space.pk}/"
+    def invite(self,by,role="member"):
+        self.client.force_login(by)
+        response=self.client.post(self.base+"invite/",{"note":"New hire","role":role})
+        link=(response.context or {}).get("link")
+        self.client.logout()
+        return response,link and link.removeprefix("http://testserver")
+    def account(self,name="newcomer"):
+        return {"username":name,"email":name+"@example.com","password1":self.PASSWORD,"password2":self.PASSWORD}
+
+    def test_a_link_creates_one_account_in_one_workspace(self):
+        from .models import Invitation
+        response,link=self.invite(self.owner)
+        self.assertContains(response,link)
+        self.assertEqual(response["Cache-Control"],"no-store")
+        self.assertNotIn(link.split("/")[2],str(Invitation.objects.values()))
+        self.assertContains(self.client.get(link),"Join Operations")
+        self.assertEqual(self.client.post(link,{**self.account(),"password2":"different"}).status_code,200)
+        self.assertRedirects(self.client.post(link,self.account()),self.base)
+        user=get_user_model().objects.get(username="newcomer")
+        self.assertFalse(user.is_staff or user.is_superuser)
+        self.assertEqual([(m.space,m.role) for m in user.membership_set.all()],[(self.space,"member")])
+        self.client.logout()
+        self.assertEqual(self.client.get(link).status_code,404)
+        self.assertEqual(self.client.post(link,self.account("second")).status_code,404)
+        self.assertFalse(get_user_model().objects.filter(username="second").exists())
+
+    def test_an_existing_account_joins_and_keeps_a_role_it_has(self):
+        _,link=self.invite(self.owner,"viewer")
+        self.client.force_login(self.admin)
+        self.assertRedirects(self.client.get(link),self.base)
+        self.assertEqual(Membership.objects.get(pk=self.roles[self.admin].pk).role,"admin")
+        self.client.force_login(self.outsider)
+        self.assertContains(self.client.get(link),"Join as outsider")
+        self.client.post(link)
+        self.assertEqual(Membership.objects.get(user=self.outsider).role,"viewer")
+
+    def test_links_end_with_time_cancelling_and_the_inviters_rights(self):
+        from django.utils import timezone
+        from .models import Invitation
+        self.assertEqual(self.invite(self.member)[0].status_code,403)
+        self.assertIsNone(self.invite(self.admin,"admin")[1])
+        self.assertFalse(Invitation.objects.exists())
+        _,link=self.invite(self.admin)
+        Membership.objects.filter(user=self.admin).update(role="member")
+        self.assertEqual(self.client.get(link).status_code,404)
+        Membership.objects.filter(user=self.admin).update(role="admin")
+        self.assertEqual(self.client.get(link).status_code,200)
+        Invitation.objects.update(expires_at=timezone.now())
+        self.assertEqual(self.client.get(link).status_code,404)
+        _,link=self.invite(self.owner,"admin")
+        cancel=self.base+f"invite/{Invitation.objects.get(role='admin').pk}/cancel/"
+        for user,status in ((self.outsider,404),(self.member,403),(self.admin,403),(self.owner,302)):
+            self.client.force_login(user)
+            self.assertEqual(self.client.post(cancel).status_code,status)
+        self.client.logout()
+        self.assertEqual(self.client.get(link).status_code,404)
+
+    def test_roles_cannot_be_escalated(self):
+        def change(by,target,role):
+            self.client.force_login(by)
+            return self.client.post(self.base+f"members/{self.roles[target].pk}/role/",{"role":role}).status_code
+        for by,target,role,status in ((self.outsider,self.member,"viewer",404),(self.member,self.member,"admin",403),(self.admin,self.member,"admin",403),(self.admin,self.admin,"viewer",403),
+                                      (self.admin,self.owner,"viewer",403),(self.owner,self.owner,"viewer",403),(self.owner,self.member,"owner",403),(self.admin,self.member,"viewer",302),(self.owner,self.member,"admin",302)):
+            self.assertEqual(change(by,target,role),status,(by.username,target.username,role))
+        self.assertEqual(Membership.objects.get(user=self.member).role,"admin")
+
+    def test_people_can_leave_but_an_owner_cannot(self):
+        for user,status in ((self.member,302),(self.owner,403)):
+            self.client.force_login(user)
+            self.assertEqual(self.client.post(self.base+f"members/{self.roles[user].pk}/remove/").status_code,status)
+        self.assertEqual(Membership.objects.filter(space=self.space).count(),2)
+
+class ArchiveTests(TestCase):
+    def setUp(self):
+        self.owner,self.member=(get_user_model().objects.create_user(n) for n in ("owner","member"))
+        self.space=Space.objects.create(name="Operations")
+        for user in (self.owner,self.member): Membership.objects.create(space=self.space,user=user,role=user.username)
+        self.project=Project.objects.create(space=self.space,name="Infrastructure")
+        self.task=Task.objects.create(project=self.project,title="Patch servers",status="todo")
+        self.base=f"/projects/{self.project.pk}/"
+        self.client.force_login(self.owner)
+
+    def test_rename(self):
+        self.assertRedirects(self.client.post(self.base+"settings/",{"name":"Platform"}),self.base+"settings/")
+        self.assertRedirects(self.client.post(f"/spaces/{self.space.pk}/settings/",{"name":"Ops"}),f"/spaces/{self.space.pk}/settings/")
+        self.assertContains(self.client.get("/"),"Platform")
+        self.client.force_login(self.member)
+        for url in (self.base+"settings/",f"/spaces/{self.space.pk}/settings/"): self.assertEqual(self.client.post(url,{"name":"No"}).status_code,403)
+        for url in (self.base+"archive/",f"/spaces/{self.space.pk}/archive/"): self.assertEqual(self.client.post(url,{"archive":"1"}).status_code,403)
+        self.client.force_login(get_user_model().objects.create_user("outsider"))
+        for url in (self.base+"settings/",self.base+"archive/",f"/spaces/{self.space.pk}/settings/",f"/spaces/{self.space.pk}/archive/"): self.assertEqual(self.client.post(url,{"archive":"1","name":"No"}).status_code,404)
+
+    def test_archived_project_is_read_only_and_comes_back(self):
+        self.client.post(self.base+"archive/",{"archive":"1"})
+        self.assertNotContains(self.client.get("/"),"Infrastructure")
+        self.assertContains(self.client.get(f"/spaces/{self.space.pk}/"),"Archived projects")
+        page=self.client.get(self.base)
+        self.assertContains(page,"Patch servers")
+        self.assertContains(page,"can be read but not changed")
+        for url,data in ((self.base+"new/",{"title":"No"}),(self.base+f"tasks/{self.task.pk}/",{"title":"No"}),(self.base+f"tasks/{self.task.pk}/move/",{"status":"done"}),(self.base+"knowledge/new/",{"title":"No"}),(self.base+"planning/new/",{})):
+            self.assertEqual(self.client.post(url,data).status_code,403,url)
+        self.client.post(self.base+"archive/",{"archive":"0"})
+        self.assertEqual(self.client.post(self.base+f"tasks/{self.task.pk}/move/",{"status":"done"}).status_code,302)
+
+    def test_archived_workspace_takes_no_new_work(self):
+        url=f"/spaces/{self.space.pk}/"
+        self.client.post(url+"archive/",{"archive":"1"})
+        self.assertContains(self.client.get("/"),"Archived workspaces")
+        self.assertEqual(self.client.get(self.base).status_code,200)
+        for path in ("projects/new/","members/add/","invite/"): self.assertEqual(self.client.post(url+path,{"name":"No"}).status_code,403,path)
+        self.assertEqual(self.client.post(self.base+f"tasks/{self.task.pk}/move/",{"status":"done"}).status_code,403)
+        self.client.post(url+"archive/",{"archive":"0"})
+        self.assertContains(self.client.get("/"),"Infrastructure")
+
+    def test_api_leaves_archived_projects_out_but_keeps_linked_tasks_in_step(self):
+        from .ecosystem import create_integration_token
+        _,raw=create_integration_token(self.space,"Paperclip",("tasks:read","tasks:write","projects:write","knowledge:write"),self.owner)
+        auth={"HTTP_AUTHORIZATION":"Bearer "+raw}
+        post=lambda path,body:self.client.post("/api/v1/"+path,json.dumps(body),content_type="application/json",**auth)
+        self.client.post(self.base+"archive/",{"archive":"1"})
+        self.assertEqual(self.client.get("/api/v1/projects/",**auth).json()["items"],[])
+        for path,body in (("tasks/",{"project_id":self.project.pk,"title":"No"}),(f"projects/{self.project.pk}/pages/",{"title":"No","body":""})):
+            response=post(path,body)
+            self.assertEqual(response.status_code,403)
+            self.assertIn("archived",response.json()["error"])
+        self.assertEqual(self.client.patch(f"/api/v1/tasks/{self.task.pk}/",json.dumps({"status":"done"}),content_type="application/json",**auth).status_code,200)
+        self.assertEqual(post("projects/",{"name":"Infrastructure"}).status_code,201)
+
+class FindTests(TestCase):
+    def setUp(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import KnowledgePage
+        self.user,self.mate=(get_user_model().objects.create_user(n) for n in ("finder","mate"))
+        self.space,other=Space.objects.create(name="Operations"),Space.objects.create(name="Rival backup")
+        for user in (self.user,self.mate): Membership.objects.create(space=self.space,user=user,role="member")
+        self.project=Project.objects.create(space=self.space,name="Infrastructure")
+        private=Project.objects.create(space=other,name="Secret backup")
+        today=timezone.localdate()
+        make=lambda title,**more:Task.objects.create(project=self.project,title=title,**{"status":"todo",**more})
+        self.mine=make("Mine",assignee=self.user,labels="ops, on-call",priority="high",due=today-timedelta(days=1))
+        self.theirs=make("Theirs",assignee=self.mate,labels="ops-team",due=today+timedelta(days=3))
+        self.loose=make("Loose",description="weekly backup")
+        Task.objects.create(project=private,title="Rival backup job")
+        for project in (self.project,private): KnowledgePage.objects.create(project=project,title=f"{project.name} notes",body="backup steps")
+        self.client.force_login(self.user)
+    def titles(self,query):
+        page=self.client.get(f"/projects/{self.project.pk}/?{query}")
+        self.assertEqual(page.status_code,200)
+        return [t.title for t in page.context["items"]]
+
+    def test_filters(self):
+        for query,expected in (("assignee=me",["Mine"]),("assignee=none",["Loose"]),(f"assignee={self.mate.pk}",["Theirs"]),("label=ops",["Mine"]),("label=on-call",["Mine"]),("priority=high",["Mine"]),("due=late",["Mine"]),("due=week",["Theirs"]),
+                               ("label=ops&assignee=none",[]),("assignee=zzz&priority=zzz&due=zzz",["Mine","Theirs","Loose"]),("assignee="+"9"*30,["Mine","Theirs","Loose"])):
+            self.assertEqual(self.titles(query),expected,query)
+
+    def test_moving_keeps_the_filters_and_stays_on_this_site(self):
+        url=f"/projects/{self.project.pk}/tasks/{self.mine.pk}/move/"
+        self.assertRedirects(self.client.post(url,{"status":"doing","kept":"assignee=me&q=a b"}),f"/projects/{self.project.pk}/?assignee=me&q=a+b")
+        self.assertTrue(self.client.post(url,{"status":"doing","kept":"//evil.example/\r\nX: y"}).url.startswith(f"/projects/{self.project.pk}/?"))
+        self.assertEqual([e.action for e in self.mine.events.all()],["Moved from To do to In progress"])
+
+    def test_search_finds_only_what_you_can_open(self):
+        find=lambda q:[(i["kind"],i["title"]) for i in self.client.get("/search/",{"q":q,"format":"json"}).json()["items"]]
+        self.assertEqual(find("backup"),[("Task","Loose"),("Page","Infrastructure notes")])
+        self.assertEqual(find(f"#{self.mine.pk}"),[("Task","Mine")])
+        self.assertEqual(find(""),[("Project","Infrastructure")])
+        self.assertContains(self.client.get("/search/?q=<script>"),"&lt;script&gt;")
+        self.client.logout()
+        self.assertEqual(self.client.get("/search/?q=backup").status_code,302)
+
+class AccountTests(TestCase):
+    def test_details_and_password(self):
+        user=get_user_model().objects.create_user("greg",password="Old-password-123!")
+        self.client.force_login(user)
+        self.client.post("/account/",{"first_name":"Greg","email":"greg@example.com","username":"root","is_superuser":"on"})
+        user.refresh_from_db()
+        self.assertEqual((user.username,user.first_name,user.email,user.is_superuser),("greg","Greg","greg@example.com",False))
+        new={"form":"password","new_password1":"New-password-456!","new_password2":"New-password-456!"}
+        self.assertEqual(self.client.post("/account/",{**new,"old_password":"wrong"}).status_code,200)
+        self.assertRedirects(self.client.post("/account/",{**new,"old_password":"Old-password-123!"}),"/account/")
+        user.refresh_from_db()
+        self.assertTrue(user.check_password("New-password-456!"))
+
+    def test_times_follow_the_site_timezone(self):
+        from datetime import datetime, timezone as tz
+        from unittest.mock import patch
+        from .models import SiteConfiguration
+        user=get_user_model().objects.create_user("greg")
+        space=Space.objects.create(name="Operations")
+        Membership.objects.create(space=space,user=user,role="owner")
+        Task.objects.create(project=Project.objects.create(space=space,name="P"),title="Due tomorrow",due="2027-03-02")
+        config,_=SiteConfiguration.objects.get_or_create(pk=1)
+        with patch("django.utils.timezone.now",return_value=datetime(2027,3,2,2,tzinfo=tz.utc)):
+            self.client.force_login(user)
+            for name,due in (("UTC",1),("America/New_York",0),("Not/A_Zone",1)):
+                SiteConfiguration.objects.filter(pk=config.pk).update(timezone=name)
+                self.assertEqual(self.client.get("/").context["due_count"],due,name)

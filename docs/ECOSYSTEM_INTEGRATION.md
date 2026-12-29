@@ -35,10 +35,13 @@ These tokens renew for 90 days each time they are used. `DELETE /api/v1/connect/
 
 `GET /api/v1/tasks/` also takes `provider`, `external_id` and `updated_since` (ISO 8601 with an offset, inclusive), so an app can ask only for linked tasks that changed.
 
-The Workstead app for Paperclip uses these to keep a linked task and ticket open or closed together. MallardDesk makes no outgoing calls.
+The MallardDesk app for Paperclip uses these to keep a linked task and ticket open or closed together. MallardDesk makes no outgoing calls.
 
 ## Projects
 `GET /api/v1/projects/` (`tasks:read`) returns up to 100 projects in ID order with the workspace name, task counts by status and the number of documentation pages. It takes `after` and returns `next_after`. `POST /api/v1/projects/` (`projects:write`) takes only `name`. Sending the same name again returns the existing project with `replayed: true`.
+
+## Archived projects
+Archived projects, and every project in an archived workspace, refuse new tasks and pages with 403. Archived projects are left out of the project list, and creating a project with the same name makes a new one. Existing tasks can still be read and updated, so a linked record elsewhere can stay in step.
 
 ## Agent documentation
 Project knowledge pages are shared by browser users and scoped service clients. Issue knowledge:read and/or knowledge:write credentials. GET and POST /api/v1/projects/{project_id}/pages/ list and create pages; GET and PATCH /api/v1/projects/{project_id}/pages/{page_id}/ read and update. POST accepts title and body (plain text); PATCH requires the current integer version and returns 409 on stale updates. Every successful edit records an immutable revision with its human username or integration credential name. List responses support the after cursor. This is the documentation foundation, not yet a complete Paperclip app or rich-text Confluence replacement.

@@ -61,7 +61,7 @@ def approve(request):
     address = return_address(return_to)
     if not address or not re.fullmatch(r"[\w .-]{1,60}", app) or not re.fullmatch(r"[\w-]{20,200}", state) or not re.fullmatch(r"[\w-]{43}", challenge):
         return render(request, "connect.html", {"problem": "This connection link is not valid. Go back to the app and press Connect again."}, status=400)
-    spaces = [m.space for m in Membership.objects.select_related("space").filter(user=request.user, role__in=("owner", "admin")).order_by("space__name")]
+    spaces = [m.space for m in Membership.objects.select_related("space").filter(user=request.user, space__archived__isnull=True, role__in=("owner", "admin")).order_by("space__name")]
     if not spaces:
         return render(request, "connect.html", {"problem": "Only a workspace owner or admin can connect an app. Ask one of them to do this."}, status=403)
     if request.method == "POST":
