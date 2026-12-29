@@ -22,3 +22,6 @@ urlpatterns += [path("projects/<int:pk>/knowledge/",knowledge.index,name="knowle
 
 from workspace import connect
 urlpatterns += [path("connect/",connect.approve,name="connect"),path("api/v1/connect/token/",connect.token_api)]
+
+from workspace import planning
+urlpatterns += [path("projects/<int:pk>/planning/",planning.index,name="planning"),path("projects/<int:pk>/planning/new/",planning.create,name="sprint_create"),path("projects/<int:pk>/planning/tasks/<int:task_id>/",planning.assign,name="sprint_assign"),path("projects/<int:pk>/planning/<int:sprint_id>/",planning.transition,name="sprint_transition")]

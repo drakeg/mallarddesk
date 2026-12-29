@@ -34,3 +34,5 @@ Unreleased: apps connect with one click at /connect/ instead of a copied token, 
 Unreleased: cleaner layout on every page, with tabs for documentation and connected apps, a compact board and a phone menu.
 
 Unreleased: tasks can be linked to a Paperclip task and show its number. New API calls link, unlink and list changed linked tasks, so the Workstead app for Paperclip can close both together.
+
+Unreleased: project Planning tab with sprint goals, dates, assignment and unfinished-task carryover.

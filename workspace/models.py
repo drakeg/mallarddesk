@@ -23,6 +23,7 @@ class Task(models.Model):
     due = models.DateField(null=True,blank=True)
     assignee = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True,blank=True)
     labels = models.CharField(max_length=250,blank=True)
+    sprint = models.ForeignKey("Sprint",on_delete=models.SET_NULL,null=True,blank=True,related_name="tasks")
     position = models.PositiveIntegerField(default=0)
     updated = models.DateTimeField(auto_now=True)
 
@@ -63,3 +64,13 @@ class KnowledgeRevision(models.Model):
     created = models.DateTimeField(auto_now_add=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=["page","version"],name="unique_knowledge_revision")]
+
+class Sprint(models.Model):
+    project = models.ForeignKey(Project,on_delete=models.CASCADE,related_name="sprints")
+    name = models.CharField(max_length=120)
+    goal = models.TextField(blank=True)
+    starts = models.DateField()
+    ends = models.DateField()
+    state = models.CharField(max_length=10,choices=[("planned","Planned"),("active","Active"),("closed","Closed")],default="planned")
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(ends__gte=models.F("starts")),name="sprint_valid_dates")]

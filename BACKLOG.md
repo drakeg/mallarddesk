@@ -51,3 +51,5 @@ Build an installable Paperclip app/connector for Workstead and coordinate the Ti
 EC-106 increment: projects API (list with counts, replay-safe create) and the installable Workstead app in the drakeg/paperclip fork (packages/plugins/plugin-workstead). Tickets linking remains open.
 
 EC-106 increment: project knowledge UI and scoped documentation API implemented in agent-knowledge branch; Paperclip app installation, project planning and ticket workflow remain open.
+
+AG-302 increment: sprint lifecycle and backlog assignment implemented; agent planning API and reporting remain open.
