@@ -409,7 +409,10 @@ class NamingTests(TestCase):
     TITLE="MallardDesk – Projects, tasks and docs</title>"
     def test_title_says_what_the_app_does(self):
         user=get_user_model().objects.create_user("owner")
-        self.assertContains(self.client.get("/login/"),"<title>"+self.TITLE)
+        page=self.client.get("/login/")
+        self.assertContains(page,"<title>Sign in · "+self.TITLE)
+        self.assertContains(page,"Your projects, tasks and docs, in one place.")
+        self.assertContains(self.client.post("/login/",{"username":"owner","password":"wrong"}),'role="alert"')
         space=Space.objects.create(name="Operations")
         Membership.objects.create(space=space,user=user,role="owner")
         project=Project.objects.create(space=space,name="Infrastructure")
