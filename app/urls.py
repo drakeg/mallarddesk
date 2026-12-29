@@ -18,7 +18,9 @@ from workspace import integration_admin
 urlpatterns += [path("spaces/<int:space_id>/integrations/",integration_admin.credentials,name="integration_credentials"), path("spaces/<int:space_id>/integrations/<int:token_id>/revoke/",integration_admin.revoke,name="integration_revoke")]
 
 from workspace import knowledge
-urlpatterns += [path("projects/<int:pk>/knowledge/",knowledge.index,name="knowledge_index"),path("projects/<int:pk>/knowledge/new/",knowledge.edit,name="knowledge_new"),path("projects/<int:pk>/knowledge/<int:page_id>/",knowledge.edit,name="knowledge_edit"),path("api/v1/projects/<int:pk>/pages/",knowledge.api),path("api/v1/projects/<int:pk>/pages/<int:page_id>/",knowledge.api)]
+urlpatterns += [path("projects/<int:pk>/knowledge/",knowledge.index,name="knowledge_index"),path("projects/<int:pk>/knowledge/new/",knowledge.edit,name="knowledge_new"),path("projects/<int:pk>/knowledge/preview/",knowledge.preview,name="knowledge_preview"),path("projects/<int:pk>/knowledge/links/",knowledge.link,name="knowledge_link")]
+urlpatterns += [path("projects/<int:pk>/knowledge/<int:page_id>/",knowledge.read,name="knowledge_page"),path("projects/<int:pk>/knowledge/<int:page_id>/edit/",knowledge.edit,name="knowledge_edit"),path("projects/<int:pk>/knowledge/<int:page_id>/archive/",knowledge.archive,name="knowledge_archive"),path("projects/<int:pk>/knowledge/<int:page_id>/versions/<int:version>/",knowledge.version,name="knowledge_version")]
+urlpatterns += [path("api/v1/projects/<int:pk>/pages/",knowledge.api),path("api/v1/projects/<int:pk>/pages/<int:page_id>/",knowledge.api)]
 
 from workspace import connect
 urlpatterns += [path("connect/",connect.approve,name="connect"),path("api/v1/connect/token/",connect.token_api)]

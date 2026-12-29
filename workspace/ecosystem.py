@@ -246,7 +246,7 @@ def serialize_project(project):
 
 def counted_projects(space):
     counts = {"count_"+state: models.Count("task", filter=Q(task__status=state), distinct=True) for state, _ in Task.STATES}
-    return Project.objects.filter(space=space).annotate(page_count=models.Count("pages", distinct=True), **counts)
+    return Project.objects.filter(space=space).annotate(page_count=models.Count("pages", filter=models.Q(pages__archived__isnull=True), distinct=True), **counts)
 
 @csrf_exempt
 @require_http_methods(["GET", "POST"])

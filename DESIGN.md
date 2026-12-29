@@ -14,5 +14,8 @@ The Workbench design merged in PR #13 is the approved visual baseline. Preserve 
 ## Layout rules (owner asked for this fix, December 2026)
 The palette, sidebar and typography above stay. Every page has one heading with its main action beside it, then tabs for sibling pages (workspace: Projects, Connected apps; project: Tasks, Documentation). No loose links above headings. Panels hold lists edge to edge and pad everything else. Forms use the `form` class, with full-width fields and actions at the end. One green button per view; others are secondary. On phones the sidebar is a single bar with a Menu button. Check rendered desktop and phone views before merging.
 
+## Documentation pages
+A page uses the same two columns as a task: the document and its versions on the left; the page tree, linked tasks and "Linked from" on the right, stacked below on phones. The page title is an h2 and headings in the text start at h3. A red dashed link means the page doesn't exist yet.
+
 ## Sign-in and setup pages (owner asked for this redesign, December 2026)
 Signed-out pages are one centered card on the sidebar's charcoal, under the name and one line saying what MallardDesk does. No split screens or sample content: the owner rejected both. The whole sign-in form must be visible without scrolling, including in short or zoomed windows. They use the workbench palette and typography.

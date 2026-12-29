@@ -212,7 +212,7 @@ class IntegrationAPITests(TestCase):
         self.assertEqual(self.client.get(f'/api/v1/projects/{self.other.pk}/pages/',**auth).status_code,404)
         self.client.force_login(self.owner)
         self.assertContains(self.client.get(f'/projects/{self.project.pk}/knowledge/{page.pk}/'),'Verify health')
-        self.assertEqual(self.client.post(f'/projects/{self.project.pk}/knowledge/{page.pk}/',{'title':'Runbook','body':'Human update','version':2}).status_code,302)
+        self.assertEqual(self.client.post(f'/projects/{self.project.pk}/knowledge/{page.pk}/edit/',{'title':'Runbook','body':'Human update','version':2}).status_code,302)
         self.assertEqual(page.revisions.count(),3)
 
     def test_projects_api_lists_creates_and_stays_in_its_workspace(self):
@@ -635,3 +635,180 @@ class AccountTests(TestCase):
             for name,due in (("UTC",1),("America/New_York",0),("Not/A_Zone",1)):
                 SiteConfiguration.objects.filter(pk=config.pk).update(timezone=name)
                 self.assertEqual(self.client.get("/").context["due_count"],due,name)
+
+class KnowledgeTests(TestCase):
+    def setUp(self):
+        from .models import KnowledgePage
+        self.user,self.viewer,self.outsider=(get_user_model().objects.create_user(n) for n in ("writer","viewer","outsider"))
+        self.space=Space.objects.create(name="Operations")
+        other=Space.objects.create(name="Rival")
+        for space,user,role in ((self.space,self.user,"member"),(self.space,self.viewer,"viewer"),(other,self.outsider,"owner")): Membership.objects.create(space=space,user=user,role=role)
+        self.project=Project.objects.create(space=self.space,name="Infrastructure")
+        self.sibling=Project.objects.create(space=self.space,name="Website")
+        self.task=Task.objects.create(project=self.project,title="Rotate <keys>")
+        self.foreign=Task.objects.create(project=self.sibling,title="Hidden elsewhere")
+        self.foreign_page=KnowledgePage.objects.create(project=self.sibling,title="Style guide")
+        self.base=f"/projects/{self.project.pk}/knowledge/"
+        self.client.force_login(self.user)
+    def make(self,title,body="",parent=""):
+        from .models import KnowledgePage
+        response=self.client.post(self.base+"new/",{"title":title,"body":body,"parent":parent})
+        self.assertEqual(response.status_code,302,response.content[-900:])
+        return KnowledgePage.objects.latest("pk")
+    def save(self,page,**changes):
+        page.refresh_from_db()
+        return self.client.post(f"{self.base}{page.pk}/edit/",{"title":page.title,"body":page.body,"parent":page.parent_id or "","version":page.version,**changes})
+    def html(self,body,write=False,**more):
+        from .markup import render
+        return render(body,self.project,write,**more)
+
+    def test_markdown_is_rendered_and_cannot_carry_code(self):
+        html=self.html("# Top\n\n**bold** and `x`\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n- [x] done\n\n```sh\nls <dir>\n```\nhttps://example.com notes.md")
+        for part in ("<h3>Top</h3>","<strong>bold</strong>","<td>1</td>",'type="checkbox"',"ls &lt;dir&gt;",'<a href="https://example.com" rel="nofollow noopener">'): self.assertIn(part,html)
+        self.assertNotIn('href="http://notes.md"',html)
+        for body in ("<script>alert(1)</script>","<img src=x onerror=alert(1)>","[x](javascript:alert(1))","[x](JaVaScRiPt:alert(1))","[x](data:text/html,<script>)","![x](javascript:alert(1))","<javascript:alert(1)>","[[<script>alert(1)</script>]]",'[x](https://a "\\" onmouseover=alert(1)")',"```\"><script>\nx\n```","- [ ] <script>","[a]: javascript:alert(1)\n\n[a]"):
+            for write in (True,False):
+                out=self.html(body,write).lower()
+                for bad in ("<script",'<img src=x','href="javascript','src="javascript','href="data:text'): self.assertNotIn(bad,out,body)
+        self.assertEqual(self.html("# Runbook\n\nText",title="runbook"),"<p>Text</p>\n")
+
+    def test_references_link_only_inside_the_project(self):
+        page=self.make("Key policy")
+        html=self.html(f"See #{self.task.pk}, [[key POLICY]], `#{self.task.pk}` and #{self.foreign.pk} and [[Style guide]] and #999999999999999999")
+        self.assertEqual(html.count("<a "),2)
+        self.assertIn(f'<a href="/projects/{self.project.pk}/tasks/{self.task.pk}/" title="Rotate &lt;keys&gt;">#{self.task.pk}</a>',html)
+        self.assertIn(f'<a href="{self.base}{page.pk}/">key POLICY</a>',html)
+        self.assertNotIn("Hidden elsewhere",html)
+        self.assertIn(f'class="missing" href="{self.base}new/?title=A+%26+b"',self.html("[[A & b]]",True))
+        self.assertContains(self.client.get(self.base+"new/?title=A+%26+b"),'value="A &amp; b"')
+
+    def test_renaming_keeps_links_and_backlinks(self):
+        page=self.make("Key policy")
+        source=self.make("Runbook",f"Read [[Key policy]] for #{self.task.pk}")
+        self.assertEqual(self.save(page,title="Secrets policy").status_code,302)
+        self.assertContains(self.client.get(f"{self.base}{source.pk}/"),f'<a href="{self.base}{page.pk}/">Key policy</a>')
+        self.assertEqual(self.client.get(f"{self.base}{page.pk}/").context["backlinks"],[source])
+        self.assertEqual(self.client.get(f"/projects/{self.project.pk}/tasks/{self.task.pk}/").context["mentions"],[source])
+        # A new page that takes the old title takes the links too.
+        self.make("Key policy")
+        self.assertEqual(self.client.get(f"{self.base}{page.pk}/").context["backlinks"],[])
+
+    def test_tree_moves_and_refuses_loops_and_other_projects(self):
+        top=self.make("Runbooks")
+        middle=self.make("Backups",parent=top.pk)
+        leaf=self.make("Restore drill",parent=middle.pk)
+        rows=self.client.get(self.base).context["rows"]
+        self.assertEqual([(p.title,d) for p,d,_ in rows],[("Runbooks",0),("Backups",1),("Restore drill",2)])
+        page=self.client.get(f"{self.base}{leaf.pk}/")
+        self.assertEqual([p.title for p in page.context["path"]],["Runbooks","Backups"])
+        self.assertContains(page,'aria-current="page">Restore drill</a>')
+        for bad in (top.pk,middle.pk,leaf.pk,self.foreign_page.pk,"x"):
+            self.assertEqual(self.save(top,parent=bad).status_code,200,bad)
+        self.assertEqual(self.save(leaf,parent=top.pk).status_code,302)
+        leaf.refresh_from_db()
+        # Moving a page is not a new version of its words.
+        self.assertEqual((leaf.parent_id,leaf.version,leaf.revisions.count()),(top.pk,1,1))
+
+    def test_archiving_takes_the_pages_below_and_brings_back_the_same_ones(self):
+        top=self.make("Runbooks")
+        middle=self.make("Backups","tape",parent=top.pk)
+        leaf=self.make("Restore drill",parent=middle.pk)
+        send=lambda page,value:self.client.post(f"{self.base}{page.pk}/archive/",{"archive":value})
+        listed=lambda:[p.title for p,_,_ in self.client.get(self.base).context["rows"]]
+        send(leaf,"1")
+        send(top,"1")
+        self.assertEqual(listed(),[])
+        self.assertEqual(self.client.get("/search/?q=tape&format=json").json()["items"],[])
+        self.assertContains(self.client.get(f"{self.base}{middle.pk}/"),"This page is archived")
+        self.assertEqual(self.save(middle,body="No").status_code,403)
+        self.assertEqual(self.client.post(self.base+"links/",{"page":middle.pk,"task":self.task.pk}).status_code,404)
+        send(top,"0")
+        self.assertEqual(listed(),["Runbooks","Backups"])
+        send(top,"1")
+        send(leaf,"0")
+        self.assertEqual(listed(),["Restore drill"])
+
+    def test_restore_adds_a_version_and_keeps_every_other(self):
+        page=self.make("Runbook","one\ntwo")
+        self.save(page,title="Playbook",body="one\nthree")
+        url=f"{self.base}{page.pk}/versions/1/"
+        view=self.client.get(url)
+        self.assertContains(view,"</span>two</del>")
+        self.assertContains(view,"</span>three</ins>")
+        self.client.post(url,{"version":1})
+        page.refresh_from_db()
+        self.assertEqual(page.version,2)
+        self.assertRedirects(self.client.post(url,{"version":2}),f"{self.base}{page.pk}/")
+        page.refresh_from_db()
+        self.assertEqual((page.title,page.body,page.version),("Runbook","one\ntwo",3))
+        self.assertEqual(list(page.revisions.order_by("version").values_list("body","note")),[("one\ntwo",""),("one\nthree",""),("one\ntwo","Restored version 1")])
+
+    def test_a_stale_save_is_refused_twice(self):
+        page=self.make("Runbook","one")
+        self.save(page,body="two")
+        stale=self.client.post(f"{self.base}{page.pk}/edit/",{"title":"Runbook","body":"mine","version":1})
+        self.assertEqual(stale.status_code,409)
+        self.assertContains(stale,'name="version" value="1"',status_code=409)
+        self.assertContains(stale,"mine",status_code=409)
+
+    def test_tasks_and_pages_link_both_ways(self):
+        page=self.make("Runbook")
+        send=lambda **data:self.client.post(self.base+"links/",{"page":page.pk,"task":self.task.pk,**data})
+        self.assertRedirects(send(),f"{self.base}{page.pk}/")
+        send()
+        self.assertEqual(self.client.get(f"/projects/{self.project.pk}/tasks/{self.task.pk}/").context["linked_pages"],[page])
+        self.assertContains(self.client.get(f"{self.base}{page.pk}/"),"Unlink Rotate &lt;keys&gt;")
+        self.assertRedirects(send(remove="1",back="task"),f"/projects/{self.project.pk}/tasks/{self.task.pk}/")
+        self.assertEqual(page.tasks.count(),0)
+        self.assertEqual([e.action for e in self.task.events.order_by("pk")],["Linked page “Runbook”","Unlinked page “Runbook”"])
+        for data in ({"task":self.foreign.pk},{"page":self.foreign_page.pk},{"task":"x"},{"task":"9"*30}): self.assertEqual(send(**data).status_code,404,data)
+
+    def test_only_members_read_and_only_writers_change(self):
+        page=self.make("Runbook","secret words")
+        self.save(page,body="newer words")
+        reads=("",f"{page.pk}/",f"{page.pk}/?format=md",f"{page.pk}/versions/1/")
+        writes=("new/",f"{page.pk}/edit/",f"{page.pk}/archive/",f"{page.pk}/versions/1/","preview/","links/")
+        data={"title":"No","body":"No","version":2,"archive":"1","page":page.pk,"task":self.task.pk}
+        for user,read,write in ((self.viewer,200,403),(self.outsider,404,404)):
+            self.client.force_login(user)
+            for url in reads: self.assertEqual(self.client.get(self.base+url).status_code,read,url)
+            for url in writes: self.assertEqual(self.client.post(self.base+url,data).status_code,write,url)
+            self.assertEqual(self.client.get(f"{self.base}{page.pk}/edit/").status_code,write)
+        self.client.force_login(self.viewer)
+        for url in (f"{self.base}{page.pk}/",f"{self.base}{page.pk}/versions/1/",f"/projects/{self.project.pk}/tasks/{self.task.pk}/"):
+            self.assertNotContains(self.client.get(url),'method="post" action="/projects/')
+        # Another project's address does not open this project's page.
+        self.assertEqual(self.client.get(f"/projects/{self.sibling.pk}/knowledge/{page.pk}/").status_code,404)
+        self.client.logout()
+        for url in reads: self.assertEqual(self.client.get(self.base+url).status_code,302)
+        page.refresh_from_db()
+        self.assertEqual((page.version,page.archived,page.tasks.count()),(2,None,0))
+
+    def test_download(self):
+        page=self.make("Größe / Plan","# Hi\n<b>")
+        response=self.client.get(f"{self.base}{page.pk}/?format=md")
+        self.assertEqual(response.content.decode(),"# Hi\n<b>")
+        self.assertEqual(response["Content-Disposition"],'attachment; filename="groe-plan.md"')
+        self.assertEqual(response["X-Content-Type-Options"],"nosniff")
+
+    def test_api_places_and_links_pages(self):
+        from .ecosystem import create_integration_token
+        from django.utils import timezone
+        _,raw=create_integration_token(self.space,"docs",["knowledge:read","knowledge:write","tasks:read"],self.user)
+        url=f"/api/v1/projects/{self.project.pk}/pages/"
+        def send(method,path="",**data):
+            return getattr(self.client,method)(url+path,data=json.dumps(data),content_type="application/json",HTTP_AUTHORIZATION="Bearer "+raw)
+        top=send("post",title="Runbooks").json()["item"]
+        self.assertEqual((top["parent_id"],top["task_ids"],top["archived"]),(None,[],False))
+        leaf=send("post",title="Backups",parent_id=top["id"],task_ids=[self.task.pk]).json()["item"]
+        self.assertEqual((leaf["parent_id"],leaf["task_ids"]),(top["id"],[str(self.task.pk)]))
+        for data in ({"parent_id":leaf["id"]},{"parent_id":top["id"]},{"parent_id":self.foreign_page.pk},{"parent_id":True},{"parent_id":"x"},{"task_ids":[self.foreign.pk]},{"task_ids":"1"},{"task_ids":[None]},{"body":"\x00"}):
+            self.assertEqual(send("patch",top["id"]+"/",version=1,**data).status_code,400,data)
+        moved=send("patch",leaf["id"]+"/",version=1,parent_id=None,task_ids=[]).json()["item"]
+        self.assertEqual((moved["parent_id"],moved["task_ids"],moved["version"]),(None,[],1))
+        self.project.pages.filter(pk=leaf["id"]).update(archived=timezone.now())
+        self.assertEqual(send("patch",leaf["id"]+"/",version=1,title="No").status_code,403)
+        auth={"HTTP_AUTHORIZATION":"Bearer "+raw}
+        self.assertEqual([p["id"] for p in self.client.get(url,**auth).json()["items"]],[top["id"]])
+        self.assertTrue(self.client.get(url+leaf["id"]+"/",**auth).json()["item"]["archived"])
+        self.assertEqual(self.client.get("/api/v1/projects/",**auth).json()["items"][0]["pages"],1)
