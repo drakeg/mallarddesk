@@ -67,3 +67,4 @@ Unreleased: documentation workspace.
 - API: pages gain `parent_id`, `task_ids` and `archived`. A PATCH that changes neither title nor body no longer raises the version.
 - Migration 0012 adds empty columns and one table. Existing data is not changed, and the previous release keeps working on the new database.
 - Fixed: signing in from a page that was opened earlier, or clicking Sign in twice, showed "Forbidden (403)". It now signs you in or shows a fresh sign-in page. Other out-of-date forms explain what to do.
+- Navigation is one bar across the top. The left side panel is gone, in Administration too, so content starts at the top and has the full width. Workspaces and projects open from the Workspaces menu.
