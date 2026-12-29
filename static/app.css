@@ -46,7 +46,7 @@ main{flex:1;width:100%;max-width:1160px;padding:32px;display:flex;flex-direction
 footer{padding:16px 32px;color:var(--muted);font-size:12px}
 .guest{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(400px,1fr);min-height:100vh;background:var(--paper)}
 .guest .workbench{display:flex;flex-direction:column;min-height:100vh;background:var(--paper)}
-.guest main{width:100%;max-width:424px;flex:none;margin:auto}.guest .panel{padding:0;border:0;background:none;box-shadow:none}.guest footer{text-align:center}.guest .page-head p{margin-top:6px}
+.guest main{width:100%;max-width:424px;flex:none;margin:auto}.guest .panel.panel.pad{padding:0;border:0;background:none;box-shadow:none}.guest footer{text-align:center}.guest .page-head p{margin-top:6px}
 .guest .form button{width:100%;min-height:44px}.guest .form input:not([type=checkbox],[type=hidden]){min-height:44px}
 .guest .form input:focus-visible{outline:2px solid var(--accent);outline-offset:0;border-color:var(--accent)}
 
