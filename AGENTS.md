@@ -1,6 +1,6 @@
 # Engineering instructions
 
-Workstead is a standalone, portable SMB project and knowledge workspace.
+MallardDesk is a standalone, portable SMB project and knowledge workspace.
 Read SPRINTS.md, BACKLOG.md, DESIGN.md and docs/ARCHITECTURE.md before changing code.
 Build → deploy → test → fix → redeploy → continue. Deliver cohesive feature sets; do not stop at a routine PR or sprint boundary when more authorized work is ready.
 Use branches and reviewable PRs; respect branch protections. Fix broken CI first. Never claim unverified tests or deployments.
@@ -18,4 +18,4 @@ Configuration standard: ordinary application settings must be database-backed an
 Preserve the approved Workbench appearance documented in DESIGN.md. Feature development is authorized; redesigns are not. Reuse existing templates and CSS patterns and review visual regressions before merging.
 
 ## Ecosystem boundaries
-Workstead owns its own workspace data, credentials and project/task API. Follow docs/ECOSYSTEM_INTEGRATION.md. Do not change Paperclip or Tickets repositories as part of Workstead development, share databases, or silently synchronize data. Preserve the approved Workbench visual baseline.
+MallardDesk owns its own workspace data, credentials and project/task API. Follow docs/ECOSYSTEM_INTEGRATION.md. Do not change Paperclip or Tickets repositories as part of MallardDesk development, share databases, or silently synchronize data. Preserve the approved Workbench visual baseline.

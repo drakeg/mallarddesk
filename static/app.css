@@ -40,6 +40,7 @@ textarea{min-height:140px;resize:vertical}label{font-weight:600}
 .sidebar-bottom{margin-top:auto;padding-top:24px}.account{display:flex;align-items:center;gap:10px;margin-top:8px;padding:12px 4px 0 10px;border-top:1px solid #46535a;overflow-wrap:anywhere}.account form{margin-left:auto}.account .quiet{font-size:13px}
 .workbench{display:flex;flex-direction:column;min-width:0;min-height:100vh}
 .topbar{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 32px;background:#fff;border-bottom:1px solid var(--line);color:var(--muted);font-size:14px}.topbar .brand{padding:0;color:var(--ink)}.topbar .brand .icon{color:var(--accent)}
+.topbar .tagline{margin-left:auto;white-space:nowrap}.guest .topbar .tagline{margin-left:0}
 .topbar [aria-current]{color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 main{flex:1;width:100%;max-width:1160px;padding:32px;display:flex;flex-direction:column;gap:24px}main.wide{max-width:1680px}
 footer{padding:16px 32px;color:var(--muted);font-size:12px}
@@ -74,6 +75,6 @@ summary{cursor:pointer}.prose{white-space:pre-wrap;overflow-wrap:anywhere;max-wi
 .sidebar{position:static;height:auto;padding:8px 12px;display:grid;grid-template-columns:1fr auto;align-items:center}
 .menu-toggle{display:block;position:absolute;opacity:0;pointer-events:none;min-height:0}.menu-button{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 10px;border-radius:6px;cursor:pointer;font-weight:600}.menu-toggle:focus-visible+.menu-button{outline:3px solid #f0b765}
 .menu{display:none;grid-column:1/-1;margin:8px 0}.menu-toggle:checked~.menu{display:flex}
-.topbar{padding:0 16px}main{padding:20px 16px;gap:20px}footer{padding:16px}h1{font-size:23px}
+.topbar{padding:0 16px}main{padding:20px 16px;gap:20px}footer{padding:16px}h1{font-size:23px}.signed-in .tagline{display:none}
 .board{grid-template-columns:repeat(4,82vw);scroll-snap-type:x proximity}.lane{scroll-snap-align:start}.switch{margin-left:0}.toolbar form{max-width:none;flex-basis:100%}
 .progress{display:none}.panel.pad{padding:18px 16px}.row,.panel-head{padding-inline:16px}.summary div{padding:12px}.summary strong{font-size:22px}}
