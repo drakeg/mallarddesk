@@ -37,8 +37,21 @@ Unreleased: tasks can be linked to a Paperclip task and show its number. New API
 
 Unreleased: project Planning tab with sprint goals, dates, assignment and unfinished-task carryover.
 
-Unreleased: renamed from Workstead to MallardDesk, with "Projects, tasks and docs" in the browser title and header. A site still using the old default name is updated; a custom site name is kept. Database defaults, the sign-in key and the API are unchanged, so existing installations and integrations keep working. The companion app in Paperclip is still named Workstead.
+Unreleased: renamed from Workstead to MallardDesk, with "Projects, tasks and docs" in the browser title and header. A site still using the old default name is updated; a custom site name is kept. Database defaults, the sign-in key and the API are unchanged, so existing installations and integrations keep working. The companion app in Paperclip is renamed in its version 0.4.0.
 
 Unreleased: redesigned sign-in and first-run setup pages that explain what MallardDesk does, plus a browser tab icon.
 
 Unreleased: the sign-in page is a single centered card that fits the window without scrolling, replacing the split layout.
+
+Unreleased: finished workspace management.
+- Invite people with a link that works once, for 7 days, and creates their account. No email service is needed.
+- Change someone's role, or leave a workspace yourself.
+- Rename, archive and restore projects and workspaces. Archived ones are read-only and nothing is deleted.
+- Filter tasks by assignee, priority, label and due date. Moving a card keeps the filters.
+- Move cards with Alt and the arrow keys. Changing only the order no longer adds a history entry.
+- Search projects, tasks and docs from the sidebar or with Ctrl+K (⌘K on a Mac).
+- An account page for your name, email and password.
+- Times and due dates follow the timezone in Settings. Before, they always used UTC.
+- Shorter account forms, and iPhones no longer zoom in when you tap a sign-in field.
+- API: archived projects are left out of the project list and refuse new tasks and pages with 403. Updates to their existing tasks still work, so linked tasks stay in step.
+- Migration 0011 adds two empty columns and the invitation table. Existing data is not changed.

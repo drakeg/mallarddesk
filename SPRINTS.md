@@ -6,10 +6,10 @@ Deliver complete usable feature sets, not isolated UI changes. Work continuously
 First-run acceptance: fresh installation creates its first administrator and workspace through the browser; subsequent setup attempts are denied.
 Goal: a small team can administer its own workspace and manage daily work without Django admin.
 - Delivered in PR #1: database authentication, membership roles, project boards, task create/edit/status/priority/due date, basic isolation tests, Compose.
-- WS-101 (partial: creation and existing-account delegation implemented): workspace/project CRUD, archive and delegated membership administration.
+- WS-101 (done): create, rename, archive and restore workspaces and projects; invitation links, role changes and leaving.
 - WS-102: assignments, labels, stable task identifiers, task detail/history and accessible read-only details.
-- WS-103: drag/drop with persisted ordering, keyboard alternative, list view, filters and search.
-- WS-104 (partial: redesigned workbench and persistent navigation): command palette, responsive navigation, branding and account settings.
+- WS-103 (done): drag/drop with persisted ordering, Alt+arrow keys, list view, filters and search.
+- WS-104 (done): redesigned workbench, responsive navigation, Ctrl+K search, account page. More branding is in OP-502.
 - WS-105 (partial: WSGI, static assets, health and production settings implemented): secure deployment configuration, production server, static assets, health checks and database configuration.
 Acceptance: owner creates workspace, delegates admin, invites member/viewer; member creates, assigns, filters and moves tasks; reload preserves ordering; viewer cannot mutate; another workspace cannot read or write any resource; browser workflows pass desktop/mobile and keyboard checks. Deployment documentation and clean install verified.
 
@@ -53,7 +53,7 @@ Acceptance: migrate representative fixture, reconcile counts/links, restore to c
 - Reviewable PR; branch protection respected; no secrets or destructive changes.
 - Unmet criteria remain open, not silently deferred or marked complete.
 
-Sprint 1 implementation increment: task assignments scoped to workspace members, labels, task activity, read-only detail, searchable list, drag/drop ordering and installation diagnostics implemented. Remaining acceptance: GUI database bootstrap, invitations, archive/edit management, command palette, keyboard reordering and browser verification. Sprint remains open.
+Sprint 1 implementation increment: task assignments scoped to workspace members, labels, task activity, read-only detail, searchable list, drag/drop ordering and installation diagnostics implemented. Workspace management increment: invitations, roles, archive/rename, filters, keyboard moves, search and account page implemented and checked in a browser on desktop and phone sizes. Remaining: GUI database bootstrap for self-hosting, and browser checks in CI. Next: Sprint 2, starting with Markdown pages (KB-202) and restoring earlier versions (KB-203).
 
 ## Ecosystem integration sprint — Paperclip readiness (in progress)
 Goal: MallardDesk can securely exchange scoped project work with independently operated Paperclip and Tickets installations without assuming shared authentication, databases, tenant IDs, or deployed cross-service contracts. Initial increment adds owner-managed scoped tokens and versioned task endpoints with replay-safe external references. Outstanding: rate limiting, paginated API, audited token management, contract conformance, integration smoke tests and optional event delivery. The approved Workbench visual baseline must remain unchanged. Do not claim Paperclip or Tickets integration is active until end-to-end tests with those services pass.
@@ -62,6 +62,6 @@ Ecosystem hardening increment: cursor pagination/filtering, credential expiry, r
 
 Agent knowledge increment: project documentation UI, search, scoped agent read/write API, immutable revision history and stale-write protection. Remaining: hierarchy, rich editing, restore, project planning API, installable Paperclip adapter and live Tickets integration.
 
-Linked tasks increment: link, unlink and changed-task API calls, and Paperclip task numbers on the board. The Workstead app for Paperclip keeps a linked pair open or closed together. Remaining: signed webhooks, so a hosted Paperclip hears of a change at once.
+Linked tasks increment: link, unlink and changed-task API calls, and Paperclip task numbers on the board. The MallardDesk app for Paperclip keeps a linked pair open or closed together. Remaining: signed webhooks, so a hosted Paperclip hears of a change at once.
 
 Planning increment: browser sprint creation, dated goals, backlog assignment, start/close lifecycle and unfinished-task carryover. Remaining: planning API, estimates, dependencies, sprint reports and browser verification.

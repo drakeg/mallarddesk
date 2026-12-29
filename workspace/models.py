@@ -2,6 +2,7 @@ from django.db import models
 from django.conf import settings
 class Space(models.Model):
     name = models.CharField(max_length=120)
+    archived = models.DateTimeField(null=True,blank=True)
     def __str__(self): return self.name
 class Membership(models.Model):
     space = models.ForeignKey(Space,on_delete=models.CASCADE)
@@ -12,7 +13,18 @@ class Membership(models.Model):
 class Project(models.Model):
     space = models.ForeignKey(Space,on_delete=models.CASCADE)
     name = models.CharField(max_length=120)
+    archived = models.DateTimeField(null=True,blank=True)
     def __str__(self): return self.name
+    @property
+    def read_only(self): return bool(self.archived or self.space.archived)
+class Invitation(models.Model):
+    """A link that lets one person join. Only its hash is kept, so it is shown once."""
+    space = models.ForeignKey(Space,on_delete=models.CASCADE,related_name="invitations")
+    role = models.CharField(max_length=10,choices=[("admin","Admin"),("member","Member"),("viewer","Viewer")],default="member")
+    note = models.CharField(max_length=80,blank=True)
+    token_hash = models.CharField(max_length=64,unique=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE)
+    expires_at = models.DateTimeField()
 class Task(models.Model):
     STATES = [("backlog","Backlog"),("todo","To do"),("doing","In progress"),("done","Done")]
     project = models.ForeignKey(Project,on_delete=models.CASCADE)

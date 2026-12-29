@@ -37,6 +37,7 @@ class ExternalReference(models.Model):
         constraints = [models.UniqueConstraint(fields=["task", "provider", "external_id"], name="unique_task_external_reference")]
 
 TOKEN_LIFETIME = timedelta(days=90)
+ARCHIVED = "This is archived in MallardDesk. Restore it there first"
 
 def create_integration_token(space, name, scopes, created_by, renews=False):
     raw = "ws_" + secrets.token_urlsafe(36)
@@ -136,6 +137,8 @@ def tasks_api(request):
         project = Project.objects.get(pk=body.get("project_id"), space=token.space)
     except (Project.DoesNotExist, ValueError, TypeError):
         return error("Project not found", 404)
+    if project.read_only:
+        return error(ARCHIVED, 403)
     title = body.get("title")
     if not isinstance(title, str) or not title.strip() or len(title) > 200:
         return error("Invalid title")
@@ -260,7 +263,7 @@ def projects_api(request):
             if after < 0: raise ValueError()
         except ValueError:
             return error("Invalid cursor")
-        rows = list(counted_projects(token.space).filter(pk__gt=after).order_by("pk")[:101])
+        rows = list(counted_projects(token.space).filter(pk__gt=after, archived__isnull=True).order_by("pk")[:101])
         return JsonResponse({"version": "1", "space": {"id": str(token.space.pk), "name": token.space.name},
                              "items": [serialize_project(p) for p in rows[:100]], "next_after": str(rows[99].pk) if len(rows) > 100 else None})
     if len(request.body) > 262144: return error("Request too large", 413)
@@ -270,13 +273,15 @@ def projects_api(request):
         return error("Invalid JSON")
     if not isinstance(body, dict) or set(body) != {"name"}:
         return error("Unsupported fields")
+    if token.space.archived:
+        return error(ARCHIVED, 403)
     name = body["name"]
     if not isinstance(name, str) or not 0 < len(name.strip()) <= 120:
         return error("Invalid name")
     with transaction.atomic():
         # Lock the workspace so a retried request returns the project it already made.
         Space.objects.select_for_update().get(pk=token.space.pk)
-        existing = Project.objects.filter(space=token.space, name=name.strip()).order_by("pk").first()
+        existing = Project.objects.filter(space=token.space, name=name.strip(), archived__isnull=True).order_by("pk").first()
         project = existing or Project.objects.create(space=token.space, name=name.strip())
     item = serialize_project(counted_projects(token.space).get(pk=project.pk))
     return JsonResponse({"version": "1", "item": item, "replayed": bool(existing)}, status=200 if existing else 201)

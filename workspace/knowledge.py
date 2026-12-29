@@ -9,7 +9,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from .models import KnowledgePage, KnowledgeRevision, Project
 from .views import projects, writable
-from .ecosystem import authenticate, error
+from .ecosystem import ARCHIVED, authenticate, error
 
 class PageForm(forms.ModelForm):
     class Meta:
@@ -76,6 +76,7 @@ def api(request,pk,page_id=None):
         except ValueError: return error("Invalid cursor")
         rows=list(project.pages.filter(pk__gt=after).order_by("pk")[:51])
         return JsonResponse({"items":[serialize(p) for p in rows[:50]],"next_after":str(rows[49].pk) if len(rows)>50 else None})
+    if project.read_only: return error(ARCHIVED,403)
     if (request.method=="PATCH") != bool(page_id): return error("Invalid method",405)
     if len(request.body)>262144: return error("Request too large",413)
     try: data=json.loads(request.body)
