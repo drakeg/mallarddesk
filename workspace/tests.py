@@ -812,3 +812,39 @@ class KnowledgeTests(TestCase):
         self.assertEqual([p["id"] for p in self.client.get(url,**auth).json()["items"]],[top["id"]])
         self.assertTrue(self.client.get(url+leaf["id"]+"/",**auth).json()["item"]["archived"])
         self.assertEqual(self.client.get("/api/v1/projects/",**auth).json()["items"][0]["pages"],1)
+
+class ExpiredFormTests(TestCase):
+    def setUp(self):
+        from django.test import Client
+        self.user=get_user_model().objects.create_superuser("greg","","Strong-setup-987!")
+        self.space=Space.objects.create(name="Operations")
+        Membership.objects.create(space=self.space,user=self.user,role="owner")
+        self.browser=Client(enforce_csrf_checks=True)
+    def token(self,url="/login/"):
+        import re
+        return re.search(r'csrfmiddlewaretoken" value="(\w+)"',self.browser.get(url).content.decode()).group(1)
+    def sign_in(self,token,**more): return self.browser.post("/login/",{"username":"greg","password":"Strong-setup-987!","csrfmiddlewaretoken":token,**more})
+    def test_a_second_sign_in_form_lands_signed_in(self):
+        first,second=self.token(),self.token()
+        self.assertRedirects(self.sign_in(first),"/")
+        response=self.sign_in(second,next="/account/")
+        self.assertRedirects(response,"/login/?next=%2Faccount%2F",fetch_redirect_response=False)
+        self.assertRedirects(self.browser.get(response.url),"/account/")
+        # An outside address is dropped.
+        self.assertRedirects(self.browser.get(self.sign_in(second,next="https://evil.example/").url),"/")
+    def test_a_stale_sign_in_never_signs_in_by_itself(self):
+        self.token()
+        response=self.sign_in("a"*64)
+        self.assertContains(self.browser.get(response.url),"Please sign in again")
+        self.assertNotIn("_auth_user_id",self.browser.session)
+    def test_without_the_cookie_there_is_an_explanation_and_no_loop(self):
+        response=self.sign_in("a"*64)
+        self.assertContains(response,"blocked a cookie",status_code=403)
+    def test_other_stale_forms_change_nothing(self):
+        self.sign_in(self.token())
+        stale=self.token("/account/")
+        self.browser.cookies["csrftoken"]="b"*32
+        response=self.browser.post(f"/spaces/{self.space.pk}/settings/",{"name":"Changed","csrfmiddlewaretoken":stale})
+        self.assertContains(response,"This page was out of date",status_code=403)
+        self.space.refresh_from_db()
+        self.assertEqual(self.space.name,"Operations")
