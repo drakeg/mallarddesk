@@ -40,3 +40,5 @@ Unreleased: project Planning tab with sprint goals, dates, assignment and unfini
 Unreleased: renamed from Workstead to MallardDesk, with "Projects, tasks and docs" in the browser title and header. A site still using the old default name is updated; a custom site name is kept. Database defaults, the sign-in key and the API are unchanged, so existing installations and integrations keep working. The companion app in Paperclip is still named Workstead.
 
 Unreleased: redesigned sign-in and first-run setup pages that explain what MallardDesk does, plus a browser tab icon.
+
+Unreleased: the sign-in page is a single centered card that fits the window without scrolling, replacing the split layout.
