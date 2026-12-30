@@ -31,3 +31,6 @@ Charts are drawn on the server as SVG: green for what is done or left, gray for 
 
 ## A project's own fields and ratings
 Own fields sit under the built-in ones in Details and save themselves the same way. A long name wraps in the label column. Ratings are two words, Good and Not good, in green and red with the words always written out. Customers see the question on their request's page only once it is resolved, above the box that opens the request again.
+
+## Email and the API page
+Whether a reply was emailed stands in the gray line above it, in words; only "Email not delivered" is red. The mailbox and when it was last checked are one quiet line above the queues. The API page is one column of panels with a row for each call that opens in place: words and tables on the left, examples on the right, stacked on phones. It has no side panel.

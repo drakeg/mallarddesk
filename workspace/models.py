@@ -164,6 +164,8 @@ class Task(models.Model):
     def save(self,*args,**kwargs):
         fields=kwargs.get("update_fields")
         if (self.status=="done")!=bool(self.completed):
+            # Seen by mail.py, which tells the customer.
+            self._solved=self.status=="done"
             self.completed=timezone.now() if self.status=="done" else None
             if fields is not None and "status" in fields: fields=[*fields,"completed"]
         if self.column_id and self.column.category!=self.status:
@@ -301,6 +303,13 @@ class Comment(models.Model):
     app = models.CharField(max_length=100,blank=True,default="",db_default="")
     external_id = models.CharField(max_length=160,blank=True,default="",db_default="")
     created = models.DateTimeField(auto_now_add=True)
+    @property
+    def post(self):
+        """How it travelled by email, if it did, for the line above it."""
+        mail=next(iter(self.mails.all()),None)
+        if not mail: return ""
+        if mail.kind=="in": return "By email"
+        return "Email not delivered" if mail.problem and mail.ended else "Emailed" if mail.sent else "Email waiting"
     class Meta:
         ordering = ["created","pk"]
         constraints = [models.CheckConstraint(condition=Q(task__isnull=False,page__isnull=True)|Q(task__isnull=True,page__isnull=False),name="comment_on_one_thing")]
@@ -331,3 +340,4 @@ class SavedReply(models.Model):
         ordering = ["title","pk"]
 
 from .webhooks import Webhook, WebhookEvent
+from .mail import Mailbox, Mail

@@ -15,4 +15,7 @@
     input.setCustomValidity(files.length > 5 ? "Add up to 5 files at a time." : size > Number(input.dataset.limit) ? "These files are larger than 4 MB together." : "");
     input.reportValidity();
   }));
+  // Sends and fetches mail after the page is there, so nobody waits for a mail server.
+  const mail = document.body.dataset.mail;
+  if (mail) fetch(mail, { method: "POST", keepalive: true }).catch(() => {});
 })();

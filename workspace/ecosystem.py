@@ -80,6 +80,19 @@ def authenticate(request, scope):
     if state: state.update(token=token.pk,due=True)
     return token
 
+def read(request, limit=262144):
+    """The JSON that was sent, or the answer that says what is wrong with it."""
+    if len(request.body) > limit: return None, error("Request too large", 413)
+    try:
+        return json.loads(request.body), None
+    except (ValueError, UnicodeDecodeError):
+        return None, error("Invalid JSON")
+
+def whole(value):
+    """An ID sent as a string or a number, or 0."""
+    text = str(value) if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
+    return int(text) if text.isascii() and text.isdecimal() and len(text) < 19 else 0
+
 PROVIDERS = ("paperclip", "tickets", "github")
 
 def valid_reference(ref):
@@ -91,14 +104,14 @@ def own_values(task):
     from .custom import rows
     return {field.name: value for field, value in rows(task)}
 
-EXTRA = {"type", "points", "parent_id", "fields"}
+EXTRA = {"type", "points", "parent_id", "sprint_id", "fields"}
 
 def place(body, project, task):
     """Puts type, points, parent and the project's own fields on a task that isn't saved yet. Returns what is wrong, if anything."""
     from .custom import from_api, put
     from .views import misplaced
-    if project.desk and (body.get("type", "request") != "request" or {"points", "parent_id"} & set(body)):
-        return "Requests have no type, points or parent"
+    if project.desk and (body.get("type", "request") != "request" or {"points", "parent_id", "sprint_id"} & set(body)):
+        return "Requests have no type, points, parent or sprint"
     kind, parent = body.get("type", task.type), task.parent
     if not project.desk and (not isinstance(kind, str) or kind not in dict(Task.TYPES[:-1])):
         return "Invalid type"
@@ -119,6 +132,15 @@ def place(body, project, task):
         # Epics are never in a sprint, and subtasks go with what they are part of.
         if kind == "epic": task.sprint = None
         elif kind == "subtask": task.sprint = parent.sprint
+    if "sprint_id" in body:
+        sprint = None
+        if body["sprint_id"] is not None:
+            if task.type in ("epic", "subtask"): return "Only stories, tasks and bugs go in a sprint"
+            sprint = project.sprints.filter(pk=whole(body["sprint_id"])).first()
+            if not sprint: return "Sprint not found in this project"
+        # A completed sprint keeps what it had.
+        if sprint != task.sprint and "closed" in (sprint and sprint.state, task.sprint and task.sprint.state): return "That sprint is completed"
+        if task.type != "subtask": task.sprint = sprint
     if "fields" in body:
         values, wrong = from_api(project, body["fields"])
         if wrong: return wrong
@@ -130,6 +152,7 @@ def serialize_task(task):
             "description": task.description, "status": task.status, "column": task.place.name, "priority": task.priority,
             "fields": own_values(task),
             "key": task.label, "type": task.type, "points": task.points, "parent_id": str(task.parent_id) if task.parent_id else None,
+            "sprint_id": str(task.sprint_id) if task.sprint_id else None,
             "assignee_id": str(task.assignee_id) if task.assignee_id else None,
             "updated_at": task.updated.isoformat(),
             "references": [{"provider": r.provider, "external_id": r.external_id, "url": r.external_url} for r in task.external_references.all()]}
@@ -159,6 +182,10 @@ def tasks_api(request):
         if "project_id" in request.GET:
             try: tasks=tasks.filter(project_id=int(request.GET["project_id"]))
             except ValueError: return error("Invalid project")
+        if "sprint_id" in request.GET:
+            wanted=request.GET["sprint_id"]
+            if wanted!="none" and not whole(wanted): return error("Invalid sprint")
+            tasks=tasks.filter(sprint=None if wanted=="none" else whole(wanted))
         if "provider" in request.GET:
             linked=ExternalReference.objects.filter(provider=request.GET["provider"])
             if "external_id" in request.GET: linked=linked.filter(external_id=request.GET["external_id"])
@@ -195,12 +222,13 @@ def tasks_api(request):
                             ref.get("provider") not in PROVIDERS or not valid_reference(ref)):
         return error("Invalid reference")
     task = Task(project=project, title=title.strip(), description=description, status=status, priority=priority)
-    wrong = place(body, project, task)
-    if wrong:
-        return error(wrong)
     with transaction.atomic():
+        if ref or "sprint_id" in body:
+            Project.objects.select_for_update().get(pk=project.pk)
+        wrong = place(body, project, task)
+        if wrong:
+            return error(wrong)
         if ref:
-            project = Project.objects.select_for_update().get(pk=project.pk)
             existing = Task.objects.filter(project=project, external_references__provider=ref["provider"],
                                            external_references__external_id=ref["external_id"]).first()
             if existing:
@@ -241,6 +269,8 @@ def task_api(request, task_id):
     if "description" in body and (not isinstance(body["description"], str) or len(body["description"]) > 100000):
         return error("Invalid description")
     with transaction.atomic():
+        # Held first, as planning does, so that a sprint can't be completed meanwhile.
+        if "sprint_id" in body: Project.objects.select_for_update().get(pk=task.project_id)
         task=Task.objects.select_for_update().get(pk=task.pk)
         expected=request.headers.get("If-Unmodified-Since-Version")
         if expected and expected != task.updated.isoformat():
@@ -251,7 +281,7 @@ def task_api(request, task_id):
         for k in plain:
             setattr(task,k,body[k].strip() if k=="title" else body[k])
         task.save(update_fields=[*plain,"type","points","parent","sprint","custom","updated"])
-        if "type" in body or "parent_id" in body: task.children.filter(type="subtask").update(sprint=task.sprint)
+        if {"type","parent_id","sprint_id"} & set(body): task.children.filter(type="subtask").update(sprint=task.sprint)
         TaskEvent.objects.create(task=task,action=f"Updated via {token.name}")
     return JsonResponse({"version": "1", "item": serialize_task(task)})
 

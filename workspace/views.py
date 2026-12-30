@@ -325,8 +325,8 @@ class SiteConfigurationForm(forms.ModelForm):
     class Meta:
         model = SiteConfiguration
         fields = ("name","organization","timezone","contact_email","private_webhooks")
-        labels = {"private_webhooks":"Let connected apps be on this server's own network"}
-        help_texts = {"private_webhooks":"Only needed when an app such as Paperclip runs on the same computer or network. Workspace owners can then send change messages to addresses there."}
+        labels = {"private_webhooks":"Let connected apps and mail servers be on this server's own network"}
+        help_texts = {"private_webhooks":"Only needed when an app such as Paperclip, or your mail server, runs on the same computer or network. Workspace owners can then use addresses there."}
 
 @login_required
 def configuration(request):

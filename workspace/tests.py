@@ -1825,3 +1825,431 @@ class WebhookTests(APIWorkBase):
         self.client.force_login(self.user)
         self.client.post(url,{"remove":hook.pk})
         self.assertFalse(Webhook.objects.exists())
+
+class LetterTests(TestCase):
+    """What is read from an email, without a mail server."""
+    def letter(self,**more):
+        from email.message import EmailMessage
+        from .letters import read
+        made=EmailMessage()
+        body,html,files=more.pop("body","Hello"),more.pop("html",None),more.pop("files",())
+        for name,value in {"From":"Ana Cole <ana@example.com>","To":"help@lab.test","Subject":"Hi",**{k.replace("_","-"):v for k,v in more.items()}}.items(): made[name]=value
+        made.set_content(body)
+        if html: made.add_alternative(html,subtype="html")
+        for name,data in files: made.add_attachment(data,maintype="application",subtype="octet-stream",filename=name)
+        return read(made.as_bytes())
+    def test_only_what_is_new_in_an_answer(self):
+        from .letters import MARKER, newest
+        old=f"> {MARKER}\n>\n> Try 4711.\n"
+        for text,wanted in ((f"Works!\n\nOn Tue, Jan 5, 2027 at 10:15 AM Support <\nhelp@lab.test> wrote:\n\n{old}","Works!"),
+            (f"Danke, geht.\n\nAm 05.01.27 um 10:15 schrieb Support:\n{old}","Danke, geht."),
+            (f"Done.\n\n________________________________\nFrom: Support <help@lab.test>\nSent: Tuesday\nTo: Ana\nSubject: Re: Gate\n\n{MARKER}\n\nTry 4711.","Done."),
+            (f"On Tue, Jan 5, 2027 at 10:15 AM Support <help@lab.test> wrote:\n{old}\nBelow it is.","On Tue, Jan 5, 2027 at 10:15 AM Support <help@lab.test> wrote:\n\nBelow it is."),
+            ("I need two things:\n- a code\nFrom: the gate","I need two things:\n- a code\nFrom: the gate"),
+            (f"These are my dates:\n\nOn Tue, Jan 5, 2027 at 10:15 AM Support <help@lab.test> wrote:\n{old}","These are my dates:")):
+            with self.subTest(wanted=wanted): self.assertEqual(newest(text),wanted)
+    def test_html_files_and_odd_messages(self):
+        from .letters import read
+        letter=self.letter(body="",html="<style>p{}</style><p>Still&nbsp;<b>broken</b></p><p>Thanks<br>Ana</p><script>x()</script>",files=[("map.pdf",b"pdf")])
+        self.assertEqual((letter.text,letter.files),("Still broken\n\nThanks\nAna",[("map.pdf",b"pdf")]))
+        odd=read(b"From: zed@example.com\r\nSubject: =?utf-99?q?abc?=\r\nContent-Type: text/plain; charset=nonsense\r\n\r\nhi \x00\xff there")
+        self.assertNotIn("\x00",odd.text)
+        self.assertTrue(odd.text.startswith("hi") and odd.id.endswith("@no-id>"))
+        self.assertEqual(read(b"").sender,"")
+        alone=read(b"From: a@example.com\r\nContent-Type: application/pdf; name=scan.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\ncGRm")
+        self.assertEqual(alone.files,[("scan.pdf",b"pdf")])
+    def test_machines_are_recognized(self):
+        self.assertFalse(self.letter(Auto_Submitted="no").automatic)
+        for more in ({"Auto_Submitted":"auto-replied"},{"Precedence":"bulk"},{"List_Id":"<news>"},{"From":"MAILER-DAEMON@example.com"},{"Return_Path":"<>"}):
+            with self.subTest(more=more): self.assertTrue(self.letter(**more).automatic)
+        self.assertEqual(self.letter(From="Site <no-reply@site.example>",Reply_To="Pat <pat@example.com>").sender,"pat@example.com")
+
+class FakeInbox:
+    """As much of an IMAP connection as mail.py uses, over a list of messages."""
+    def __init__(self): self.letters,self.validity,self.asked=[],7,[]
+    def response(self,name): return name,[str({"UIDVALIDITY":self.validity,"UIDNEXT":len(self.letters)+1}[name]).encode()]
+    def uid(self,command,*what):
+        self.asked.append((command,*what))
+        if command=="SEARCH":
+            first=int(what[1].split(":")[0]) if what[0]=="UID" else 1
+            return "OK",[" ".join(str(n) for n in range(1,len(self.letters)+1) if n>=first or n==len(self.letters)).encode()]
+        raw=self.letters[int(what[0])-1]
+        return "OK",[(b"1 (UID 1 RFC822.SIZE %d BODY[]<0> {%d}"%(len(raw),len(raw)),raw),b")"]
+class FakeServer:
+    def __init__(self): self.sent,self.answer=[],None
+    def send_message(self,note,sender,to):
+        if self.answer: raise self.answer
+        self.sent.append(note)
+
+class MailTests(HelpDeskBase):
+    def setUp(self):
+        from unittest import mock
+        from . import mail
+        super().setUp()
+        self.mail=mail
+        self.inbox,self.server=FakeInbox(),FakeServer()
+        for name,value in (("reader",lambda box:self.inbox),("sender",lambda box:self.server),("close",lambda server:None)):
+            patch=mock.patch.object(mail,name,value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.form={**self.form,"priority":"normal"}
+        self.setting={"address":"help@lab.test","provider":"gmail","password":"abcd efgh ijkl mnop","tell_solved":"on"}
+        self.url=self.base+"email/"
+        self.client.force_login(self.agent)
+    def on(self,**more):
+        self.client.force_login(self.agent)
+        self.assertRedirects(self.client.post(self.url,{**self.setting,**more}),self.url)
+        return self.mail.Mailbox.objects.get()
+    def arrive(self,body="It blinks red.",files=(),check=True,**headers):
+        from email.message import EmailMessage
+        note=EmailMessage()
+        for name,value in {"From":"Ana Cole <ana@example.com>","To":"help@lab.test","Subject":"Gate code","Message-ID":f"<{len(self.inbox.letters)}@example.com>",**{k.replace("_","-"):v for k,v in headers.items()}}.items(): note[name]=value
+        note.set_content(body)
+        for name,data in files: note.add_attachment(data,maintype="application",subtype="octet-stream",filename=name)
+        self.inbox.letters.append(note.as_bytes())
+        if check: self.check()
+        return note["Message-ID"]
+    def check(self):
+        self.mail.Mailbox.objects.update(checked="2026-01-01T00:00Z",retry_at=None)
+        self.mail.run()
+    def reply(self,task,body="Try 4711.",how="reply"):
+        self.client.force_login(self.agent)
+        self.client.post(self.base+"comments/",{"task":task.pk,"body":body,"send":how})
+    def test_a_conversation_by_email(self):
+        self.inbox.letters.append(b"From: early@example.com\r\n\r\nHere before")
+        box=self.on()
+        self.assertEqual((box.last,box.site,box.username,box.smtp_host),(1,"http://testserver","help@lab.test","smtp.gmail.com"))
+        self.assertNotIn("abcd",box.password)
+        self.assertEqual(self.mail.unseal(box.password),"abcdefghijklmnop")
+        first=self.arrive(files=[("map.pdf",b"pdf")],Subject="Re: Fwd: Gate code")
+        task=Task.objects.get()
+        self.assertEqual((task.title,task.customer,task.customer_email,task.description,task.files.get().name),("Gate code","Ana Cole","ana@example.com","It blinks red.","map.pdf"))
+        hello=self.server.sent[0]
+        self.assertEqual((hello["In-Reply-To"],hello["Reply-To"],hello["Auto-Submitted"]),(first,"help@lab.test","auto-replied"))
+        self.assertIn(f"http://testserver/help/request/{task.track}/",hello.get_content())
+        self.reply(task,how="wait")
+        self.assertContains(self.client.get(f"{self.base}tasks/{task.pk}/"),"Email waiting")
+        self.reply(task,"Between us","note")
+        self.check()
+        answer=self.server.sent[-1]
+        self.assertEqual(len(self.server.sent),2)
+        self.assertIn("Try 4711.",answer.get_content())
+        self.assertEqual(answer["Subject"],f"Re: Gate code [{task.label}]")
+        self.assertIsNone(answer["Auto-Submitted"])
+        self.assertContains(self.client.get(f"{self.base}tasks/{task.pk}/"),"Emailed")
+        self.arrive("Works!\n\n> "+self.mail.letters.MARKER+"\n> Try 4711.",Subject="Something else",In_Reply_To=answer["Message-ID"])
+        task.refresh_from_db()
+        said=task.comments.last()
+        self.assertEqual((said.body,said.from_customer,said.post,task.waiting,Task.objects.count()),("Works!",True,"By email",None,1))
+        self.client.post(f"{self.base}tasks/{task.pk}/fields/",{"status":"done"})
+        self.check()
+        self.assertIn("How did we do?",self.server.sent[-1].get_content())
+        self.arrive("Not yet",Subject=f"AW: x [{task.label}]")
+        task.refresh_from_db()
+        self.assertEqual((task.status,task.comments.last().body),("todo","Not yet"))
+        self.assertTrue(all(ask[2].startswith("(RFC822.SIZE BODY.PEEK") for ask in self.inbox.asked if ask[0]=="FETCH"))
+    def test_a_number_alone_does_not_open_someone_elses_request(self):
+        self.on()
+        self.arrive()
+        task=Task.objects.get()
+        self.arrive("Let me in",From="eve@example.com",Subject=f"Re: [{task.label}]")
+        self.assertEqual((Task.objects.count(),task.comments.count()),(2,0))
+        # Someone the customer passed the message on to is named.
+        self.arrive("I can help",From="kim@example.com",In_Reply_To=self.server.sent[0]["Message-ID"])
+        self.assertEqual(task.comments.get().body,"From kim@example.com:\n\nI can help")
+    def test_machines_repeats_and_floods(self):
+        from django.utils import timezone
+        from .models import Notification
+        self.on()
+        self.arrive(Auto_Submitted="auto-replied")
+        self.arrive(From="help@lab.test")
+        self.arrive(Message_ID="<same@example.com>")
+        self.arrive(Message_ID="<same@example.com>")
+        self.assertEqual(Task.objects.count(),1)
+        for n in range(12): self.arrive(Subject=f"Again {n}",check=False)
+        self.check()
+        self.assertEqual((Task.objects.count(),self.mail.Mailbox.objects.get().last),(10,16))
+        # Only a few confirmations for one address.
+        self.assertEqual(len(self.server.sent),3)
+        self.assertTrue(Notification.objects.filter(text__contains="ana@example.com sent more than").exists())
+        Task.objects.update(created=timezone.now())
+        for n in range(35): self.arrive(From=f"p{n}@example.com",check=False)
+        self.check(); self.check(); self.check()
+        self.assertEqual(Task.objects.count(),40)
+        Task.objects.update(created="2026-01-01T00:00Z")
+        self.check()
+        self.assertEqual(Task.objects.count(),45)
+    def test_a_shared_mailbox_takes_only_its_own_address(self):
+        self.on(address="greg+help@lab.test",username="greg@lab.test")
+        self.arrive(To="greg@lab.test")
+        self.assertFalse(Task.objects.exists())
+        self.arrive(To="Help <GREG+help@lab.test>",From="greg@lab.test")
+        self.assertEqual(Task.objects.get().customer_email,"greg@lab.test")
+    def test_a_strange_message_does_not_stop_the_rest(self):
+        from unittest import mock
+        self.on()
+        self.arrive(check=False)
+        self.arrive(Subject="Fine",check=False)
+        real=self.mail.letters.read
+        with mock.patch.object(self.mail.letters,"read",side_effect=lambda raw,whole:real(raw,whole) if b"Fine" in raw else 1/0), self.assertLogs("workspace.mail","ERROR"): self.check()
+        self.assertEqual(Task.objects.get().title,"Fine")
+        self.assertTrue(self.agent.notifications.filter(text__contains="couldn't be read").exists())
+    def test_refused_and_returned_mail(self):
+        import smtplib
+        self.on()
+        self.arrive()
+        task=Task.objects.get()
+        self.server.answer=smtplib.SMTPRecipientsRefused({"ana@example.com":(451,b"Try again later")})
+        self.reply(task)
+        self.check()
+        mail=self.mail.Mail.objects.get(kind="reply")
+        self.assertEqual((mail.sent,mail.ended,mail.tries),(None,False,1))
+        self.server.answer=smtplib.SMTPRecipientsRefused({"ana@example.com":(550,b"No such user")})
+        self.mail.Mail.objects.update(retry_at=None)
+        self.check()
+        mail.refresh_from_db()
+        self.assertTrue(mail.ended)
+        self.assertIn("did not reach ana@example.com. The mail server said: No such user",task.comments.last().body)
+        self.assertFalse(task.comments.last().public)
+        self.assertContains(self.client.get(f"{self.base}tasks/{task.pk}/"),"Email not delivered")
+        # Out of its daily limit: later, not lost.
+        self.server.answer=smtplib.SMTPDataError(550,b"5.4.5 Daily user sending limit exceeded")
+        self.reply(task,"Second")
+        self.check()
+        second=self.mail.Mail.objects.get(comment__body="Second")
+        self.assertFalse(second.ended)
+        self.server.answer=None
+        self.mail.Mail.objects.update(retry_at=None)
+        self.check()
+        second.refresh_from_db()
+        self.assertTrue(second.sent)
+        report=lambda action:f"Action: {action}\n\nMessage-ID: {second.message_id}"
+        self.arrive(report("delayed"),From="MAILER-DAEMON@example.com")
+        second.refresh_from_db()
+        self.assertFalse(second.ended)
+        self.arrive(report("failed"),From="MAILER-DAEMON@example.com")
+        self.assertIn("The reply “Second” did not reach",task.comments.last().body)
+        self.assertEqual(Task.objects.count(),1)
+    def test_a_mailbox_that_stops_working(self):
+        from unittest import mock
+        self.on()
+        def broken(box): raise self.mail.Trouble("imap.gmail.com didn't answer in time.")
+        with mock.patch.object(self.mail,"reader",broken):
+            for _ in range(3): self.check()
+            box=self.mail.Mailbox.objects.get()
+            self.assertEqual((box.failures,box.busy,box.problem),(3,None,"imap.gmail.com didn't answer in time."))
+            self.assertEqual(self.agent.notifications.filter(text__contains="isn't working").count(),1)
+            self.assertContains(self.client.get(self.base),"Email isn't working")
+            self.mail.run()
+            self.assertEqual(self.mail.Mailbox.objects.get().failures,3)
+        self.check()
+        self.assertEqual(self.mail.Mailbox.objects.get().problem,"")
+    def test_a_folder_that_is_numbered_anew(self):
+        self.on()
+        self.arrive()
+        self.inbox.validity=8
+        self.arrive(Subject="Second",From="bo@example.com")
+        self.assertEqual(sorted(Task.objects.values_list("title",flat=True)),["Gate code","Second"])
+    def test_the_form_confirms_without_repeating_anything(self):
+        self.on()
+        _,task=self.send(title="Buy at spam.example",customer="Cheap pills")
+        self.assertContains(self.client.get(f"/help/request/{task.track}/"),'data-mail="/mail/run/"')
+        self.assertEqual(self.client.post("/mail/run/").status_code,204)
+        note=self.server.sent[0]
+        self.assertEqual((note["To"],note["Subject"]),("pat@example.com",f"We have your request [{task.label}]"))
+        self.assertNotIn("spam",note.as_string())
+        self.assertNotIn("pills",note.as_string())
+    def test_settings_are_guarded(self):
+        from unittest import mock
+        box=self.on()
+        change=lambda **more:self.client.post(self.url,{**self.setting,"password":"",**more})
+        self.assertRedirects(change(tell_solved=""),self.url)
+        self.assertEqual(self.mail.Mailbox.objects.get().password,box.password)
+        self.assertContains(change(provider="other",smtp_host="evil.example.com",imap_host="imap.gmail.com"),"Type the password again")
+        self.assertContains(change(provider="other",password="x",smtp_host="evil.example.com/x",imap_host="b"),"Type only the server")
+        self.assertNotContains(self.client.get(self.url),box.password)
+        def broken(box): raise self.mail.Trouble("No.")
+        with mock.patch.object(self.mail,"sender",broken): self.assertContains(change(address="new@lab.test",password="y"),"No.")
+        self.assertEqual(self.mail.Mailbox.objects.get().address,"help@lab.test")
+        self.client.force_login(self.viewer)
+        for address in (self.url,self.url+"check/"): self.assertEqual(self.client.post(address,self.setting).status_code,403)
+        member=get_user_model().objects.create_user("member")
+        self.assertEqual(self.client.get(self.url).status_code,403)
+        self.client.force_login(member)
+        self.assertEqual((self.client.get(self.url).status_code,self.client.post(self.url+"check/").status_code),(404,404))
+        self.client.force_login(self.agent)
+        self.client.post(self.url,{"off":"1"})
+        self.assertFalse(self.mail.Mailbox.objects.exists())
+    def test_only_where_it_belongs(self):
+        from unittest import mock
+        from django.test import override_settings
+        from . import mail
+        self.on()
+        self.arrive(check=False)
+        with override_settings(HOSTED=True), mock.patch.dict("os.environ",{"VERCEL_ENV":"preview"}): self.check()
+        self.assertFalse(Task.objects.exists())
+        Project.objects.update(archived="2026-01-01T00:00Z")
+        self.check()
+        self.assertFalse(Task.objects.exists())
+        Project.objects.update(archived=None)
+        mail.Mailbox.objects.update(busy="2099-01-01T00:00Z")
+        self.check()
+        self.assertFalse(Task.objects.exists())
+        mail.Mailbox.objects.update(busy=None)
+        self.check()
+        self.assertEqual(Task.objects.count(),1)
+    def test_a_connected_app_keeps_mail_moving(self):
+        from .ecosystem import create_integration_token
+        self.on()
+        self.arrive(check=False)
+        self.mail.Mailbox.objects.update(checked=None)
+        _,raw=create_integration_token(self.space,"App",["tasks:read"],self.agent)
+        self.client.logout()
+        self.assertEqual(self.client.get("/api/v1/tasks/",HTTP_AUTHORIZATION="Bearer no").status_code,401)
+        self.assertFalse(Task.objects.exists())
+        self.client.get("/api/v1/tasks/",HTTP_AUTHORIZATION="Bearer "+raw)
+        self.assertEqual(Task.objects.count(),1)
+
+class MailServerTests(TestCase):
+    def test_servers_must_be_public_and_on_mail_ports(self):
+        from .mail import Trouble, find
+        from .models import SiteConfiguration
+        for host,port,what in (("127.0.0.1",465,"smtp"),("169.254.169.254",993,"imap"),("8.8.8.8",22,"imap"),("8.8.8.8",993,"smtp")):
+            with self.subTest(host=host,port=port), self.assertRaises(Trouble): find(host,port,what)
+        self.assertEqual(find("8.8.8.8",465,"smtp"),"8.8.8.8")
+        SiteConfiguration.objects.update_or_create(pk=1,defaults={"private_webhooks":True})
+        self.assertEqual(find("127.0.0.1",1465,"smtp"),"127.0.0.1")
+        with self.assertRaises(Trouble): find("169.254.169.254",993,"imap")
+    def test_passwords_survive_a_new_key_only_with_the_old_one(self):
+        from django.test import override_settings
+        from .mail import Trouble, seal, unseal
+        with override_settings(SECRET_KEY="one"): kept=seal("geheim ü")
+        with override_settings(SECRET_KEY="two",SECRET_KEY_FALLBACKS=["one"]): self.assertEqual(unseal(kept),"geheim ü")
+        with override_settings(SECRET_KEY="two",SECRET_KEY_FALLBACKS=[]), self.assertRaises(Trouble): unseal(kept)
+
+class SprintAPITests(APIWorkBase):
+    def setUp(self):
+        super().setUp()
+        self.path=f"projects/{self.project.pk}/sprints/"
+        self.plan={"name":"January","starts":"2027-01-04","ends":"2027-01-15"}
+    def test_a_whole_sprint(self):
+        status,made=self.call("post",self.path,{**self.plan,"goal":"Ship"})
+        sprint=made["item"]
+        self.assertEqual((status,sprint["state"],sprint["goal"],made["replayed"]),(201,"planned","Ship",False))
+        again=self.call("post",self.path,self.plan)
+        self.assertEqual((again[0],again[1]["item"]["id"],again[1]["replayed"]),(200,sprint["id"],True))
+        following=self.call("post",self.path,{**self.plan,"name":"February"})[1]["item"]["id"]
+        done=self.make(sprint_id=sprint["id"],points=3)[1]["item"]
+        left=self.make(points=2)[1]["item"]
+        self.assertEqual((done["sprint_id"],left["sprint_id"]),(sprint["id"],None))
+        self.assertEqual(self.call("patch",f"tasks/{left['id']}/",{"sprint_id":int(sprint["id"])})[1]["item"]["sprint_id"],sprint["id"])
+        sub=self.make(type="subtask",parent_id=left["id"])[1]["item"]
+        self.assertEqual(sub["sprint_id"],sprint["id"])
+        listed=lambda query:[t["id"] for t in self.call("get","tasks/?"+query)[1]["items"]]
+        self.assertEqual(listed(f"sprint_id={sprint['id']}"),[done["id"],left["id"],sub["id"]])
+        one=self.path+sprint["id"]+"/"
+        started=self.call("patch",one,{"state":"active"})[1]["item"]
+        self.assertEqual((started["state"],started["planned"]),("active",{"items":2,"points":5}))
+        self.assertEqual(self.call("patch",one,{"state":"active"})[0],200)
+        self.assertEqual(self.call("patch",self.path+following+"/",{"state":"active"})[0],409)
+        self.call("patch",f"tasks/{done['id']}/",{"status":"done"})
+        self.assertEqual(self.call("get",one)[1]["item"]["done"],{"items":1,"points":3})
+        self.assertEqual(self.call("patch",one,{"state":"planned"})[0],409)
+        closed=self.call("patch",one,{"state":"closed","next_sprint_id":following})[1]["item"]
+        self.assertEqual((closed["state"],closed["total"],closed["done"]),("closed",{"items":2,"points":5},{"items":1,"points":3}))
+        self.assertEqual(listed(f"sprint_id={following}"),[left["id"],sub["id"]])
+        self.assertEqual(self.call("patch",one,{"state":"closed"})[0],200)
+        self.assertEqual(self.call("patch",one,{"name":"Other"})[0],409)
+        self.assertEqual(self.call("patch",f"tasks/{done['id']}/",{"sprint_id":None})[0],400)
+        self.assertEqual(self.call("patch",f"tasks/{left['id']}/",{"sprint_id":sprint["id"]})[0],400)
+        self.assertEqual([s["id"] for s in self.call("get",self.path+"?state=planned")[1]["items"]],[following])
+        self.assertEqual(listed("sprint_id=none"),[])
+        self.client.force_login(self.user)
+        self.assertContains(self.client.get(self.base+"reports/"),"January")
+    def test_wrong_calls_change_nothing(self):
+        from .models import Sprint
+        for body in ({**self.plan,"ends":"2027-01-01"},{**self.plan,"starts":"4 Jan"},{**self.plan,"starts":20270104},{**self.plan,"name":" "},{"name":"x"},{**self.plan,"state":"active"},{**self.plan,"goal":None},[],"x"):
+            with self.subTest(body=body): self.assertEqual(self.call("post",self.path,body)[0],400)
+        self.assertFalse(Sprint.objects.exists())
+        one=self.path+self.call("post",self.path,self.plan)[1]["item"]["id"]+"/"
+        for body in ({},{"state":"done"},{"next_sprint_id":None},{"state":"closed","next_sprint_id":999},{"ends":"2026-01-01"}):
+            with self.subTest(body=body): self.assertEqual(self.call("patch",one,body)[0],400)
+        epic=self.make(type="epic")[1]["item"]["id"]
+        sprint=str(Sprint.objects.get().pk)
+        self.assertEqual(self.call("patch",f"tasks/{epic}/",{"sprint_id":sprint})[0],400)
+        for wrong in ("999","x",True): self.assertEqual(self.make(sprint_id=wrong)[0],400)
+        for query in ("?after=x","?state=x"): self.assertEqual(self.call("get",self.path+query)[0],400)
+        self.assertEqual(self.call("get","tasks/?sprint_id=x")[0],400)
+    def test_limits(self):
+        from .models import Sprint
+        reader=self.connect("Reader","tasks:read")
+        self.assertEqual(self.call("post",self.path,self.plan,reader)[0],401)
+        other=Project.objects.create(space=Space.objects.create(name="Other"),name="Private")
+        theirs=Sprint.objects.create(project=other,name="Secret",starts="2027-01-04",ends="2027-01-15")
+        for method,path,body in (("get",f"projects/{other.pk}/sprints/",None),("post",f"projects/{other.pk}/sprints/",self.plan),("get",f"projects/{other.pk}/sprints/{theirs.pk}/",None),("patch",f"projects/{other.pk}/sprints/{theirs.pk}/",{"state":"active"}),("get",self.path+f"{theirs.pk}/",None),("patch",self.path+f"{theirs.pk}/",{"state":"active"})):
+            with self.subTest(path=path): self.assertEqual(self.call(method,path,body)[0],404)
+        self.assertEqual(self.make(sprint_id=str(theirs.pk))[0],400)
+        self.assertEqual(self.call("get",f"tasks/?sprint_id={theirs.pk}")[1]["items"],[])
+        desk=Project.objects.create(space=self.space,name="Desk",kind="desk")
+        self.assertEqual(self.call("post",f"projects/{desk.pk}/sprints/",self.plan)[0],400)
+        self.assertEqual(self.call("post","tasks/",{"project_id":desk.pk,"title":"x","sprint_id":None})[0],400)
+        Project.objects.filter(pk=self.project.pk).update(archived="2026-01-01T00:00Z")
+        self.assertEqual(self.call("post",self.path,self.plan)[0],403)
+
+class APIDocsTests(APIWorkBase):
+    def test_every_address_is_described(self):
+        import re
+        from app.urls import urlpatterns
+        from .apidocs import GROUPS
+        plain=lambda path:re.sub(r"[<{][^>}]*[>}]","*",path)
+        wanted={"/"+plain(str(p.pattern)).removeprefix("api/v1/") for p in urlpatterns if str(p.pattern).startswith("api/v1/")}-{"/openapi.json"}
+        self.assertEqual({plain(c["path"]) for _,_,calls in GROUPS for c in calls},wanted)
+    def test_answers_match_the_description(self):
+        """Each example is sent for real, and what comes back has exactly the described fields."""
+        from .apidocs import GROUPS, SCHEMAS
+        from .models import KnowledgePage, Sprint
+        auth=self.connect("Docs","tasks:read","tasks:write","projects:write","knowledge:read","knowledge:write")
+        sprint=Sprint.objects.create(project=self.project,name="Now",starts="2027-01-01",ends="2027-01-02",state="active")
+        following=Sprint.objects.create(project=self.project,name="Next",starts="2027-01-03",ends="2027-01-04")
+        task=Task.objects.create(project=self.project,title="One")
+        self.call("post",f"tasks/{task.pk}/comments/",{"body":"x"},auth)
+        page=KnowledgePage.objects.create(project=self.project,title="P")
+        ids={"{project_id}":self.project.pk,"{task_id}":task.pk,"{sprint_id}":sprint.pk,"{page_id}":page.pk,"{provider}":"github"}
+        own={"project_id":str(self.project.pk),"sprint_id":str(sprint.pk),"next_sprint_id":str(following.pk),"task_ids":[str(task.pk)]}
+        def fits(schema,value,where):
+            if "$ref" in schema: schema=SCHEMAS[schema["$ref"].rpartition("/")[2]]
+            kinds=schema["type"] if isinstance(schema["type"],list) else [schema["type"]]
+            name={str:"string",int:"integer",bool:"boolean",dict:"object",list:"array",type(None):"null"}[type(value)]
+            self.assertIn(name,kinds,where)
+            if "enum" in schema and value is not None: self.assertIn(value,schema["enum"],where)
+            if name=="object" and "additionalProperties" not in schema:
+                self.assertEqual(set(value),set(schema["properties"]),where)
+                for key,inner in value.items(): fits(schema["properties"][key],inner,f"{where}.{key}")
+            for inner in value if name=="array" else (): fits(schema["items"],inner,where)
+        for _,_,calls in GROUPS:
+            for c in calls:
+                if c["path"] in ("/connect/token/",) or c["path"]=="/webhook/" and c["method"]=="PUT": continue
+                path=c["path"][1:]
+                for key,value in ids.items(): path=path.replace(key,str(value))
+                where=c["method"]+" "+c["path"]
+                with self.subTest(call=where):
+                    if c["body"]:
+                        self.assertLessEqual(set(c["needs"]),set(c["sends"]))
+                        self.assertLessEqual(set(c["sends"]),set(c["body"]))
+                    status,got=self.call(c["method"].lower(),path,{**c["sends"],**{k:v for k,v in own.items() if k in c["sends"]}} if c["sends"] else None,auth)
+                    self.assertEqual(status,201 if c["made"] else 200,got)
+                    self.assertEqual(set(got)-{"replayed"},set(c["answer"])-{"replayed"})
+                    schema=c["returns"]
+                    if isinstance(schema,list):
+                        self.assertTrue(got["items"])
+                        for item in got["items"]: fits(SCHEMAS[schema[0]],item,where)
+                    else: fits(SCHEMAS[schema],got["item"],where)
+                    for example in c["answer"].get("items",[c["answer"].get("item")]): fits(SCHEMAS[schema[0] if isinstance(schema,list) else schema],example,"example of "+where)
+    def test_who_sees_it(self):
+        self.assertEqual(self.client.get("/api/").status_code,302)
+        found=self.client.get("/api/v1/openapi.json")
+        self.assertEqual((found.json()["openapi"],found.json()["servers"][0]["url"]),("3.1.0","http://testserver/api/v1"))
+        self.client.force_login(self.user)
+        page=self.client.get("/api/")
+        self.assertContains(page,"Change, start or complete a sprint")
+        self.assertContains(self.client.get(f"/spaces/{self.space.pk}/integrations/"),"/api/")

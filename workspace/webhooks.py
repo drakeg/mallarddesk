@@ -30,7 +30,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
 from .ecosystem import IntegrationToken, authenticate, error
-from .models import Comment, KnowledgePage, Membership, Notification, SiteConfiguration, Space, Task
+from .models import Comment, KnowledgePage, Membership, Notification, SiteConfiguration, Space, Sprint, Task
 
 TIMEOUT=3
 BATCH=50
@@ -72,6 +72,10 @@ class WebhookMiddleware:
         try: response=self.get_response(request)
         finally: running.reset(mark)
         if state["due"]: flush()
+        if state["token"]:
+            # An app's calls also keep email moving while nobody has a page open. Kept short, because the app is waiting.
+            from .mail import run
+            run(budget=4,most=1)
         return response
 
 def working():
@@ -100,6 +104,10 @@ def comment_saved(instance,created,raw=False,**_):
 def page_saved(instance,created,raw=False,**_):
     if not raw: note(instance.project.space_id,"page.created" if created else "page.updated",instance.pk,"knowledge:read")
 
+@receiver(post_save,sender=Sprint)
+def sprint_saved(instance,created,raw=False,**_):
+    if not raw: note(instance.project.space_id,"sprint.created" if created else "sprint.updated",instance.pk,"tasks:read")
+
 def describe(events):
     """The events as they are sent. Repeats are sent once, and what no longer exists is left out."""
     wanted=lambda kind:{e.item for e in events if e.type.startswith(kind)}
@@ -111,6 +119,8 @@ def describe(events):
         items["comment",c.pk]={"comment_id":str(c.pk),"task_id":text(c.task_id),"page_id":text(c.page_id),"project_id":str((c.task or c.page).project_id),"public":c.public,"from_customer":c.from_customer}
     for p in KnowledgePage.objects.filter(pk__in=wanted("page.")):
         items["page",p.pk]={"page_id":str(p.pk),"project_id":str(p.project_id),"version":p.version,"archived":bool(p.archived)}
+    for s in Sprint.objects.filter(pk__in=wanted("sprint.")):
+        items["sprint",s.pk]={"sprint_id":str(s.pk),"project_id":str(s.project_id),"state":s.state}
     last={(e.type,e.item):e for e in events}
     return [{"id":str(e.pk),"type":e.type,"at":e.created.isoformat(),**items[e.type.split(".")[0],e.item]} for e in sorted(last.values(),key=lambda e:e.pk) if (e.type.split(".")[0],e.item) in items]
 
@@ -141,6 +151,14 @@ def allowed(ip,private):
     if ip.is_multicast or ip.is_link_local or ip.is_unspecified or ip.is_reserved: return False
     return private or ip.is_global
 
+def locate(host,port):
+    """The checked address behind a name, to connect to, or a sentence that says why there is none."""
+    try: found=[ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)]
+    except (OSError,UnicodeError): return None,"There is no site at that address."
+    private=private_allowed()
+    if not found or not all(allowed(ip,private) for ip in found): return None,"That address is on a private network, which this site can't reach."
+    return str(next((ip for ip in found if ip.version==4),found[0])),""
+
 def post(url,body,headers):
     """Returns a sentence that says what went wrong, or nothing. Redirects are not followed and the answer is not read."""
     wrong=address_problem(url)
@@ -150,15 +168,13 @@ def post(url,body,headers):
     connection=None
     try:
         port=parts.port or (443 if secure else 80)
-        found=[ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(parts.hostname,port,type=socket.SOCK_STREAM)]
-        private=private_allowed()
-        if not found or not all(allowed(ip,private) for ip in found): return "That address is on a private network, which this site can't reach."
+        ip,wrong=locate(parts.hostname,port)
+        if wrong: return wrong
         connection=(PinnedHTTPS if secure else PinnedHTTP)(parts.hostname,port,timeout=TIMEOUT)
-        connection.ip=str(next((ip for ip in found if ip.version==4),found[0]))
+        connection.ip=ip
         connection.request("POST",(parts.path or "/")+("?"+parts.query if parts.query else ""),body,headers)
         status=connection.getresponse().status
         return "" if 200<=status<300 else f"It answered with an error ({status})."
-    except socket.gaierror: return "There is no site at that address."
     except ssl.SSLError: return "Its security certificate isn't valid."
     except TimeoutError: return f"It didn't answer within {TIMEOUT} seconds."
     except (OSError,http.client.HTTPException,ValueError): return "It can't be reached."
