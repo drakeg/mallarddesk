@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.urls import reverse
 from .desk import TargetsForm
-from .models import Membership
+from .models import Membership, Task
 from .views import ProjectForm, SpaceForm, projects, space_membership
 
 def manages(user,space_id):
@@ -31,7 +31,7 @@ def project_settings(request,pk):
         messages.success(request,"Saved.")
         return redirect("project_settings",pk=pk)
     project.name=name
-    return render(request,"project_settings.html",{"project":project,"form":form,"targets_form":TargetsForm(project=project) if project.desk else None,"portal_url":request.build_absolute_uri(reverse("help",args=[project.portal])) if project.portal else ""})
+    return render(request,"project_settings.html",{"project":project,"form":form,"columns":[(i,c) for i,c in enumerate(project.board_columns)],"own_columns":project.columns.exists(),"kinds":Task.DESK_STATES if project.desk else Task.STATES,"targets_form":TargetsForm(project=project) if project.desk else None,"portal_url":request.build_absolute_uri(reverse("help",args=[project.portal])) if project.portal else ""})
 
 @login_required
 @require_POST

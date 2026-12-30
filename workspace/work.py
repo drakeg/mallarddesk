@@ -5,14 +5,16 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
+from django.db.models import Prefetch
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from . import files
 from .markup import pages_naming_task, render as markdown
-from .models import Comment, KnowledgePage, Membership, Notification, Project, Task, TaskEvent, TaskLink, default_targets
-from .views import edit, misplaced, people, projects, writable
+from .models import Attachment, Comment, KnowledgePage, Membership, Notification, Project, Task, TaskEvent, TaskLink, default_targets
+from .views import StatusField, edit, misplaced, people, projects, writable
 
 MENTION=re.compile(r"(?<![\w@./])@([\w.@+-]+)")
 COMMENT_LIMIT=20000
@@ -31,6 +33,13 @@ def mentioned(text,project):
 
 def log(task,actor,action): TaskEvent.objects.create(task=task,actor=actor,action=action[:200])
 
+def inserts(request,task):
+    """What an agent can put in a reply with one choice: saved replies, filled in, and links to help articles."""
+    project,blanks=task.project,{"{name}":task.customer or "there","{number}":task.label,"{title}":task.title}
+    fill=lambda text:re.sub("|".join(map(re.escape,blanks)),lambda m:blanks[m[0]],text)
+    return {"replies":[(r.title,fill(r.body)) for r in project.replies.all()],
+        "articles":[(p.title,f"{p.title}\n{request.build_absolute_uri(reverse('help_article',args=[project.portal,p.pk]))}") for p in project.pages.filter(public=True,archived__isnull=True).order_by("title").only("pk","title")] if project.portal else []}
+
 @login_required
 def detail(request,pk,task_id):
     if request.method=="POST": return edit(request,pk,task_id)
@@ -38,18 +47,20 @@ def detail(request,pk,task_id):
     task=get_object_or_404(project.task_set.select_related("parent__project","assignee","reporter","sprint"),pk=task_id)
     write=writable(request.user,project)
     linked=list(task.pages.filter(archived__isnull=True).order_by("title","pk"))
-    children=list(task.children.select_related("assignee","project").order_by("position","pk"))
+    children=list(task.children.select_related("assignee","project").prefetch_related("project__columns").order_by("position","pk"))
     links=[(l.pk,l.get_kind_display(),l.target) for l in task.links_out.select_related("target__project")]+[(l.pk,{"blocks":"is blocked by","relates":"relates to","duplicates":"is duplicated by"}[l.kind],l.source) for l in task.links_in.select_related("source__project")]
+    kept=Prefetch("files",Attachment.objects.defer("data").order_by("pk"))
     return render(request,"task.html",{"project":project,"task":task,"write":write,"description":markdown(task.description,project),
         "children":children,"children_done":sum(c.status=="done" for c in children),"links":links,"link_kinds":TaskLink.KINDS,
-        "comments":[(c,markdown(c.body,project)) for c in task.comments.select_related("author")],"people":people(project) if write else [],
+        "comments":[(c,markdown(c.body,project)) for c in task.comments.select_related("author").prefetch_related(kept)],"files":task.files.filter(comment=None).defer("data"),
+        "typed":request.session.pop("unsent",{}).get(str(task.pk),"") if write and "unsent" in request.session else "","inserts":inserts(request,task) if write and project.desk else {},"people":people(project) if write else [],
         "parents":project.task_set.filter(type="epic").exclude(pk=task.pk).order_by("title") if task.type not in ("epic","subtask") else [],
         "sprints":project.sprints.exclude(state="closed").order_by("starts"),"linked_pages":linked,"mentions":[p for p in pages_naming_task(task) if p not in linked],
         "other_pages":project.pages.filter(archived__isnull=True).exclude(tasks=task).order_by("title","pk").only("pk","title") if write else [],
         "track_url":request.build_absolute_uri(reverse("help_track",args=[task.track])) if task.track and write else "",
         "manages":Membership.objects.filter(user=request.user,space=project.space_id,role__in=("owner","admin")).exists()})
 
-class FieldsForm(forms.ModelForm):
+class FieldsForm(StatusField,forms.ModelForm):
     """The side panel. Each change sends only its own field."""
     class Meta:
         model=Task
@@ -64,6 +75,7 @@ def fields(request,pk,task_id):
         task=get_object_or_404(project.task_set.select_for_update(of=("self",)),pk=task_id)
         before={"assignee":task.assignee_id,"priority":task.priority}
         form=FieldsForm(request.POST,instance=task)
+        form.offer_columns(project,task)
         for name in list(form.fields):
             if name not in request.POST: del form.fields[name]
         for name,choices in (("assignee",people(project)),("parent",project.task_set.exclude(pk=task.pk)),("sprint",project.sprints.exclude(state="closed"))):
@@ -94,15 +106,27 @@ def comment(request,pk):
     number=lambda key:int(request.POST[key]) if request.POST.get(key,"").isdecimal() and len(request.POST[key])<19 else 0
     body=request.POST.get("body","").strip()
     page=get_object_or_404(project.pages.select_related("project"),pk=number("page"),archived__isnull=True) if "page" in request.POST else None
+    uploads=[] if page else request.FILES.getlist("files")
+    try: return add_comment(request,project,page,number("task"),body,uploads)
+    except files.FileProblem as problem:
+        messages.error(request,str(problem))
+        # The words come back in the box.
+        request.session["unsent"]={str(number("task")):body[:COMMENT_LIMIT]}
+        return redirect(reverse("edit",args=[pk,number("task")])+"#comments")
+
+def add_comment(request,project,page,task_id,body,uploads):
+    pk=project.pk
     with transaction.atomic():
-        task=None if page else get_object_or_404(project.task_set.select_for_update(of=("self",)),pk=number("task"))
+        files.reserve(project,uploads)
+        task=None if page else get_object_or_404(project.task_set.select_for_update(of=("self",)),pk=task_id)
         item=page or task
         back=redirect(reverse("knowledge_page" if page else "edit",args=[pk,item.pk])+"#comments")
-        if not body or len(body)>COMMENT_LIMIT:
-            messages.error(request,"Write something first." if not body else "That comment is longer than 20,000 characters.")
+        if not (body or uploads) or len(body)>COMMENT_LIMIT:
+            messages.error(request,"Write something first." if len(body)<=COMMENT_LIMIT else "That comment is longer than 20,000 characters.")
             return back
         send=request.POST.get("send") if task and project.desk else None
-        Comment.objects.create(task=task,page=page,author=request.user,body=body,public=send in ("reply","wait"))
+        made=Comment.objects.create(task=task,page=page,author=request.user,body=body,public=send in ("reply","wait"))
+        if uploads: files.attach(uploads,task,made,request.user)
         if send in ("reply","wait"):
             now=timezone.now()
             task.responded=task.responded or now

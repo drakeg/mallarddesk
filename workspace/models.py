@@ -1,6 +1,7 @@
 import re
 import secrets
 from datetime import timedelta
+from functools import cached_property
 from django.db import models, transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -33,8 +34,19 @@ class Project(models.Model):
     def __str__(self): return self.name
     @property
     def desk(self): return self.kind=="desk"
+    @cached_property
+    def board_columns(self):
+        """The team's own columns, or the standard four."""
+        return list(self.columns.all()) or [Column(name=name,category=key) for key,name in (Task.DESK_STATES if self.desk else Task.STATES)]
     @property
-    def states(self): return Task.DESK_STATES if self.desk else Task.STATES
+    def states(self): return [(c.key,c.name) for c in self.board_columns]
+    def column(self,key):
+        """The column with this key. A bare status, as the API sends it, stands for the first column that counts as it."""
+        return next((c for c in self.board_columns if c.key==key),None) or (self.column_for(key) if key in dict(Task.STATES) else None)
+    def column_for(self,status):
+        """Where work with this status shows. Without a column of its own, that is the nearest one that means the same: open or done."""
+        order=[k for k,_ in Task.STATES]
+        return min((c for c in self.board_columns if (c.category=="done")==(status=="done")),key=lambda c:abs(order.index(c.category)-order.index(status)))
     def free_key(self):
         words=re.findall(r"[A-Z0-9]+",self.name.upper())
         base=("".join(w[0] for w in words)[:4] if len(words)>1 else "".join(words)[:4]).lstrip("0123456789")
@@ -56,6 +68,17 @@ class Invitation(models.Model):
     token_hash = models.CharField(max_length=64,unique=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE)
     expires_at = models.DateTimeField()
+class Column(models.Model):
+    """A board column. What it counts as is the status that reports, sprints, the API and connected apps go by."""
+    project = models.ForeignKey(Project,on_delete=models.CASCADE,related_name="columns")
+    name = models.CharField(max_length=40)
+    category = models.CharField(max_length=10,choices=[("backlog","Backlog"),("todo","To do"),("doing","In progress"),("done","Done")])
+    position = models.PositiveSmallIntegerField(default=0)
+    limit = models.PositiveSmallIntegerField(null=True,blank=True)
+    class Meta:
+        ordering = ["position","pk"]
+    @property
+    def key(self): return str(self.pk) if self.pk else self.category
 class Task(models.Model):
     STATES = [("backlog","Backlog"),("todo","To do"),("doing","In progress"),("done","Done")]
     DESK_STATES = [("backlog","New"),("todo","Open"),("doing","In progress"),("done","Resolved")]
@@ -69,6 +92,10 @@ class Task(models.Model):
     assignee = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True,blank=True)
     labels = models.CharField(max_length=250,blank=True)
     sprint = models.ForeignKey("Sprint",on_delete=models.SET_NULL,null=True,blank=True,related_name="tasks")
+    # When it joined that sprint, for the burndown.
+    sprinted = models.DateTimeField(null=True,blank=True,editable=False)
+    # Empty in a project with the standard columns, or for the first column of its status.
+    column = models.ForeignKey(Column,on_delete=models.SET_NULL,null=True,blank=True,related_name="tasks")
     position = models.PositiveIntegerField(default=0)
     updated = models.DateTimeField(auto_now=True)
     number = models.PositiveBigIntegerField(default=0,db_default=0,editable=False)
@@ -93,7 +120,18 @@ class Task(models.Model):
     def label(self): return f"{self.project.key}-{self.number}"
     def get_status_display(self):
         if self.waiting and self.status!="done": return "Waiting for customer"
-        return dict(self.project.states).get(self.status,self.status)
+        return self.place.name
+    @property
+    def place(self):
+        """The column it is in."""
+        own=next((c for c in self.project.board_columns if c.pk and c.pk==self.column_id and c.category==self.status),None)
+        return own or self.project.column_for(self.status)
+    def put(self,column): self.status,self.column=column.category,column if column.pk else None
+    @classmethod
+    def from_db(cls,db,names,values):
+        task=super().from_db(db,names,values)
+        task._sprint=task.__dict__.get("sprint_id")
+        return task
     @property
     def late(self):
         """Why this request has missed a target, if it has."""
@@ -105,7 +143,15 @@ class Task(models.Model):
         fields=kwargs.get("update_fields")
         if (self.status=="done")!=bool(self.completed):
             self.completed=timezone.now() if self.status=="done" else None
-            if fields is not None and "status" in fields: kwargs["update_fields"]=[*fields,"completed"]
+            if fields is not None and "status" in fields: fields=[*fields,"completed"]
+        if self.column_id and self.column.category!=self.status:
+            self.column=None
+            if fields is not None and "status" in fields: fields=[*fields,"column"]
+        if "sprint_id" in self.__dict__ and self.sprint_id!=getattr(self,"_sprint",None):
+            self.sprinted=timezone.now() if self.sprint_id else None
+            self._sprint=self.sprint_id
+            if fields is not None and "sprint" in fields: fields=[*fields,"sprinted"]
+        if fields is not None: kwargs["update_fields"]=fields
         if self.number or fields is not None: return super().save(*args,**kwargs)
         with transaction.atomic():
             project=Project.objects.select_for_update().get(pk=self.project_id)
@@ -152,6 +198,8 @@ class KnowledgePage(models.Model):
     archived = models.DateTimeField(null=True,blank=True)
     tasks = models.ManyToManyField(Task,blank=True,related_name="pages")
     template = models.BooleanField(default=False,db_default=False)
+    # In the help center: anyone with the help desk's link can read it.
+    public = models.BooleanField(default=False,db_default=False)
 
 class KnowledgeRevision(models.Model):
     page = models.ForeignKey(KnowledgePage,on_delete=models.CASCADE,related_name="revisions")
@@ -172,6 +220,12 @@ class Sprint(models.Model):
     starts = models.DateField()
     ends = models.DateField()
     state = models.CharField(max_length=10,choices=[("planned","Planned"),("active","Active"),("closed","Closed")],default="planned")
+    started = models.DateTimeField(null=True,blank=True,editable=False)
+    closed = models.DateTimeField(null=True,blank=True,editable=False)
+    # What was planned when it started, as {"points":…,"items":…}.
+    committed = models.JSONField(null=True,blank=True,editable=False)
+    # Kept when it is completed, because unfinished work then moves on: [points, joined, finished] for each item.
+    record = models.JSONField(null=True,blank=True,editable=False)
     class Meta:
         constraints = [models.CheckConstraint(condition=models.Q(ends__gte=models.F("starts")),name="sprint_valid_dates")]
 
@@ -191,7 +245,10 @@ class KnowledgeDraft(models.Model):
 
 class Attachment(models.Model):
     project = models.ForeignKey(Project,on_delete=models.CASCADE,related_name="files")
-    # Empty while the page it was added to has not been published.
+    # On a task or request, a file came with a comment, or with the request itself.
+    task = models.ForeignKey(Task,on_delete=models.CASCADE,null=True,blank=True,related_name="files")
+    comment = models.ForeignKey("Comment",on_delete=models.CASCADE,null=True,blank=True,related_name="files")
+    # Empty on those, and while the page it was added to has not been published.
     page = models.ForeignKey(KnowledgePage,on_delete=models.CASCADE,null=True,blank=True,related_name="files")
     author = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True)
     name = models.CharField(max_length=150)
@@ -228,3 +285,21 @@ class Notification(models.Model):
     url = models.CharField(max_length=200)
     read = models.BooleanField(default=False)
     created = models.DateTimeField(auto_now_add=True)
+
+class SavedFilter(models.Model):
+    """A search and filters on a project's board, under a name."""
+    project = models.ForeignKey(Project,on_delete=models.CASCADE,related_name="saved_filters")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE)
+    name = models.CharField(max_length=60)
+    query = models.CharField(max_length=600)
+    shared = models.BooleanField(default=False)
+    class Meta:
+        ordering = ["name","pk"]
+
+class SavedReply(models.Model):
+    """Words a help desk uses often."""
+    project = models.ForeignKey(Project,on_delete=models.CASCADE,related_name="replies")
+    title = models.CharField(max_length=80)
+    body = models.TextField()
+    class Meta:
+        ordering = ["title","pk"]

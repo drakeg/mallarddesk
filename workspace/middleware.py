@@ -24,8 +24,8 @@ class TimezoneMiddleware:
     def __init__(self,get_response):
         self.get_response=get_response
     def __call__(self,request):
-        # Machine calls and signed-out pages show no local times, so they skip the query.
-        if request.path.startswith(("/api/","/static/","/health/","/installation/")) or not request.user.is_authenticated:
+        # Machine calls and most signed-out pages show no local times, so they skip the query.
+        if request.path.startswith(("/api/","/static/","/health/","/installation/")) or not (request.path.startswith("/help/") or request.user.is_authenticated):
             return self.get_response(request)
         from .models import SiteConfiguration
         name=SiteConfiguration.objects.filter(pk=1).values_list("timezone",flat=True).first()

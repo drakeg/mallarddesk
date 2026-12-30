@@ -120,8 +120,8 @@ def read(request,pk,page_id):
     change=write and not page.archived
     versions=list(page.revisions.order_by("-version").defer("body"))
     return render(request,"knowledge_page.html",{"project":project,"page":page,"write":write,"change":change,"html":markdown(page.body,project,change,page.title),
-        "path":path(page),"menu":menu(project,page.pk),"versions":versions,"latest":versions[0] if versions else None,
-        "linked":page.tasks.select_related("project").order_by("pk"),"comments":[(c,markdown(c.body,project)) for c in page.comments.select_related("author")],"manages":Membership.objects.filter(user=request.user,space=project.space_id,role__in=("owner","admin")).exists(),"files":page.files.defer("data").order_by("name","pk"),"draft":page.drafts.filter(author=request.user).first() if change else None,"backlinks":pages_naming_page(page),
+        "public_url":request.build_absolute_uri(reverse("help_article",args=[project.portal,page.pk])) if page.public and project.portal and not page.archived else "","path":path(page),"menu":menu(project,page.pk),"versions":versions,"latest":versions[0] if versions else None,
+        "linked":page.tasks.select_related("project").prefetch_related("project__columns").order_by("pk"),"comments":[(c,markdown(c.body,project)) for c in page.comments.select_related("author")],"manages":Membership.objects.filter(user=request.user,space=project.space_id,role__in=("owner","admin")).exists(),"files":page.files.defer("data").order_by("name","pk"),"draft":page.drafts.filter(author=request.user).first() if change else None,"backlinks":pages_naming_page(page),
         "other_tasks":project.task_set.exclude(pages=page).order_by("-pk").select_related("project") if change else []})
 
 @login_required
@@ -181,6 +181,18 @@ def template(request,pk,page_id):
     on=request.POST.get("template")=="1"
     project.pages.filter(pk=page.pk).update(template=on)
     messages.success(request,"New pages in this workspace can now start from this one." if on else "This page is no longer a template.")
+    return redirect("knowledge_page",pk=pk,page_id=page_id)
+
+@login_required
+@require_POST
+def publish(request,pk,page_id):
+    """Put a help desk's page in its help center, where customers read it without an account, or take it out."""
+    project=get_object_or_404(projects(request.user),pk=pk,kind="desk")
+    if not writable(request.user,project): return HttpResponseForbidden()
+    page=get_object_or_404(project.pages,pk=page_id,archived__isnull=True)
+    on=request.POST.get("public")=="1"
+    project.pages.filter(pk=page.pk).update(public=on)
+    messages.success(request,("Customers can read this page now." if project.portal else "This page is ready for customers. They can read it once the request form is turned on in Settings.") if on else "Customers can't read this page any more.")
     return redirect("knowledge_page",pk=pk,page_id=page_id)
 
 @login_required

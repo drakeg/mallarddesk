@@ -25,3 +25,6 @@ A page uses the same two columns as a task: the document and its versions on the
 
 ## Sign-in and setup pages (owner asked for this redesign, December 2026)
 Signed-out pages are one centered card on the top bar's charcoal, under the name and one line saying what MallardDesk does. No split screens or sample content: the owner rejected both. The whole sign-in form must be visible without scrolling, including in short or zoomed windows. They use the workbench palette and typography.
+
+## Reports
+Charts are drawn on the server as SVG: green for what is done or left, gray for the plan or what came in, a dashed gray line for an even pace. Values are written on bars, each chart has a sentence that says what it means, and "Show as a table" holds the same numbers. No decorative charts on Overview.

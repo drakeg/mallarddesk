@@ -11,7 +11,10 @@ if not SECRET_KEY:
     # Nobody has to make up or store a key: the private database password gives
     # every instance the same one. Changing that password only signs people out.
     database_password = os.getenv("DB_PASSWORD") or os.getenv("PGPASSWORD", "")
-    SECRET_KEY = hmac.new(database_password.encode(), b"workstead.secret-key.v1", hashlib.sha512).hexdigest() if len(database_password) >= 12 else secrets.token_urlsafe(50)
+    derive = lambda purpose: hmac.new(database_password.encode(), purpose, hashlib.sha512).hexdigest()
+    SECRET_KEY = derive(b"mallarddesk.secret-key.v1") if len(database_password) >= 12 else secrets.token_urlsafe(50)
+    # The key's text before the app got its present name. It still opens what it signed, so nobody is signed out.
+    if len(database_password) >= 12: SECRET_KEY_FALLBACKS = [derive(b"workstead.secret-key.v1")]
     if (os.getenv("DB_HOST") or os.getenv("PGHOST")) and len(database_password) < 12:
         MISSING_SETTINGS.append("a database password of at least 12 characters")
 DEBUG = os.environ.get("DEBUG") == "1"
@@ -26,7 +29,7 @@ TEMPLATES = [{"BACKEND":"django.template.backends.django.DjangoTemplates","DIRS"
 def database_setting(name, neon):
     return os.getenv("DB_"+name) or os.getenv(neon, "")
 if os.getenv("DB_ENGINE") or database_setting("HOST", "PGHOST"):
-    DATABASES = {"default":{"ENGINE":os.getenv("DB_ENGINE","django.db.backends.postgresql"),"NAME":database_setting("NAME","PGDATABASE") or "workstead","USER":database_setting("USER","PGUSER"),"PASSWORD":database_setting("PASSWORD","PGPASSWORD"),"HOST":database_setting("HOST","PGHOST"),"PORT":database_setting("PORT","PGPORT")}}
+    DATABASES = {"default":{"ENGINE":os.getenv("DB_ENGINE","django.db.backends.postgresql"),"NAME":database_setting("NAME","PGDATABASE") or "mallarddesk","USER":database_setting("USER","PGUSER"),"PASSWORD":database_setting("PASSWORD","PGPASSWORD"),"HOST":database_setting("HOST","PGHOST"),"PORT":database_setting("PORT","PGPORT")}}
     if HOSTED and DATABASES["default"]["ENGINE"].endswith("postgresql"):
         DATABASES["default"]["OPTIONS"] = {"sslmode":"require"}
         # Pooled connections cannot keep a cursor open between transactions.

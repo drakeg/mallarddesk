@@ -73,3 +73,5 @@ Agent knowledge increment: project documentation UI, search, scoped agent read/w
 Linked tasks increment: link, unlink and changed-task API calls, and Paperclip task numbers on the board. The MallardDesk app for Paperclip keeps a linked pair open or closed together. Remaining: signed webhooks, so a hosted Paperclip hears of a change at once.
 
 Planning increment: browser sprint creation, dated goals, backlog assignment, start/close lifecycle and unfinished-task carryover. Remaining: planning API, estimates, dependencies, sprint reports and browser verification.
+
+Reports and help center increment: sprint burndown, velocity with a forecast for the backlog, help desk numbers, board columns a team names itself, saved and shared filters, public help articles, saved replies, and files on tasks and requests. Checked on PostgreSQL with data from the previous release, and in a browser on desktop and phone sizes. Database, database user and signing key now carry the present name, with an automatic upgrade. Remaining: satisfaction ratings, custom fields, email, signed webhooks.
