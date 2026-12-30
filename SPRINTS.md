@@ -14,7 +14,7 @@ Goal: a small team can administer its own workspace and manage daily work withou
 Acceptance: owner creates workspace, delegates admin, invites member/viewer; member creates, assigns, filters and moves tasks; reload preserves ordering; viewer cannot mutate; another workspace cannot read or write any resource; browser workflows pass desktop/mobile and keyboard checks. Deployment documentation and clean install verified.
 
 ## Sprint 2 — Knowledge workspace
-Goal: usable Confluence-style documentation in the same account and permission model.
+Goal: complete team documentation in the same account and permission model.
 - KB-201 (done; each project is its own knowledge space): nested page tree, create/move/archive pages, breadcrumbs.
 - KB-202 (done): rich text and Markdown, code blocks, tables, attachments and Mermaid; sanitize content.
 - KB-203 (done): immutable revisions, compare/restore, templates, drafts and publishing.
@@ -38,7 +38,7 @@ Acceptance: two users collaborate, agent reads/writes only authorized objects, w
 
 ## Sprint 5 — Migration, portability and pilot
 Goal: customer can migrate, deploy, operate and recover independently.
-- OP-501: OpenBoard JSON, Jira and Confluence import with dry run, mapping, error report and idempotency.
+- OP-501: import of projects, work items and pages from JSON, CSV and Markdown files with dry run, mapping, error report and idempotency.
 - OP-502: export, backup/restore, attachment storage adapters, configurable branding and email.
 - OP-503: deployment profiles, supported database matrix, upgrade/rollback, security and accessibility audit.
 - OP-504: demo workspace, pilot onboarding, pricing interviews and operational runbook.
