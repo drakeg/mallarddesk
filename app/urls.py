@@ -41,3 +41,7 @@ urlpatterns += [path("projects/<int:pk>/tasks/<int:task_id>/edit/",views.edit,na
 urlpatterns += [path("projects/<int:pk>/quick/",work.quick,name="quick"),path("projects/<int:pk>/comments/",work.comment,name="comment"),path("projects/<int:pk>/comments/<int:comment_id>/delete/",work.comment_delete,name="comment_delete"),path("projects/<int:pk>/help-desk/",desk.settings,name="desk_settings")]
 urlpatterns += [path("notifications/",work.notifications,name="notifications"),path("notifications/<int:item_id>/",work.notification,name="notification")]
 urlpatterns += [path("help/<str:code>/",desk.portal,name="help"),path("help/request/<str:code>/",desk.track,name="help_track")]
+urlpatterns += [path("help/<str:code>/articles/<int:page_id>/",desk.article,name="help_article"),path("help/<str:code>/files/<int:file_id>/",desk.article_file,name="help_file"),path("help/request/<str:code>/files/<int:file_id>/",desk.track_file,name="help_track_file")]
+
+from workspace import columns, filters, reports
+urlpatterns += [path("projects/<int:pk>/reports/",reports.index,name="reports"),path("projects/<int:pk>/columns/",columns.save,name="columns"),path("projects/<int:pk>/filters/",filters.save,name="filters"),path("projects/<int:pk>/replies/",desk.replies,name="replies"),path("projects/<int:pk>/knowledge/<int:page_id>/public/",knowledge.publish,name="knowledge_public")]

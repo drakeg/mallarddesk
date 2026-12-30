@@ -13,6 +13,7 @@ from mdit_py_plugins.tasklists import tasklists_plugin
 from .models import KnowledgePage, KnowledgeRevision, Task
 
 TASK=re.compile(r"(?<![\w#/&-])(#[1-9]\d{0,17}|[A-Z][A-Z0-9]{1,9}-[1-9]\d{0,17})(?![\w-])")
+FILE=re.compile(r"/projects/\d+/knowledge/files/(\d{1,18})/$")
 PAGE_LIMIT=200
 
 def page_rule(state,silent):
@@ -43,6 +44,7 @@ def render_page(self,tokens,index,options,env):
     title=tokens[index].content
     refs=env["refs"]
     page=refs.pages.get(title.lower())
+    if page and refs.public: return format_html('<a href="{}">{}</a>',reverse("help_article",args=[refs.public,page]),title)
     if page: return format_html('<a href="{}">{}</a>',reverse("knowledge_page",args=[refs.project.pk,page]),title)
     if refs.write: return format_html('<a class="missing" href="{}?{}" title="Create this page">{}</a>',reverse("knowledge_new",args=[refs.project.pk]),urlencode({"title":title}),title)
     return escape(title)
@@ -52,7 +54,17 @@ def render_task(self,tokens,index,options,env):
     task=env["refs"].tasks.get(name)
     return name if not task else format_html('<a href="{}" title="{}">{}</a>',reverse("edit",args=[task.project_id,task.pk]),task.title,name)
 
+def public_file(token,name,env):
+    """In the help center, a page's files come from an address that needs no account."""
+    found=FILE.match(token.attrGet(name) or "")
+    if found and env["refs"].public: token.attrSet(name,reverse("help_file",args=[env["refs"].public,found[1]]))
+
+def render_image(self,tokens,index,options,env):
+    public_file(tokens[index],"src",env)
+    return RendererHTML.image(self,tokens,index,options,env)
+
 def render_link(self,tokens,index,options,env):
+    public_file(tokens[index],"href",env)
     if not tokens[index].attrGet("href").startswith(("/","#")): tokens[index].attrSet("rel","nofollow noopener")
     return self.renderToken(tokens,index,options,env)
 
@@ -65,6 +77,7 @@ def build():
     md.add_render_rule("page_ref",render_page)
     md.add_render_rule("task_ref",render_task)
     md.add_render_rule("link_open",render_link)
+    md.add_render_rule("image",render_image)
     # A wide table scrolls by itself, also from the keyboard.
     md.add_render_rule("table_open",lambda self,*a:'<div class="scroll" tabindex="0" role="region" aria-label="Table"><table>')
     md.add_render_rule("table_close",lambda self,*a:"</table></div>")
@@ -80,6 +93,8 @@ MD=build()
 class Refs:
     project: object
     write: bool=False
+    # The help desk's public code, when a customer reads it.
+    public: str=""
     pages: dict=field(default_factory=dict)
     tasks: dict=field(default_factory=dict)
 
@@ -121,7 +136,7 @@ def find_tasks(project,names):
             if task.project_id==project.pk: found[f"#{task.number}"]=task
     return found
 
-def render(text,project,write=False,title=None):
+def render(text,project,write=False,title=None,public=""):
     tokens=MD.parse(text)
     # Many documents repeat their title as the first heading.
     if title and len(tokens)>2 and tokens[0].type=="heading_open" and tokens[0].tag=="h1" and tokens[1].content.strip().lower()==title.strip().lower(): tokens=tokens[3:]
@@ -129,7 +144,10 @@ def render(text,project,write=False,title=None):
         # The page already has an h1 and an h2.
         if token.type in ("heading_open","heading_close"): token.tag=f"h{min(int(token.tag[1])+2,6)}"
     titles,numbers=named(tokens)
-    refs=Refs(project,write,find_pages(project,titles),find_tasks(project,numbers))
+    refs=Refs(project,write,public,find_pages(project,titles),{} if public else find_tasks(project,numbers))
+    if public:
+        shown=set(project.pages.filter(public=True,archived__isnull=True).values_list("pk",flat=True))
+        refs.pages={name:pk for name,pk in refs.pages.items() if pk in shown}
     return mark_safe(MD.renderer.render(tokens,MD.options,{"refs":refs}))
 
 def pages_naming_task(task):

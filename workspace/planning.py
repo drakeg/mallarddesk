@@ -6,8 +6,10 @@ from django.db import transaction
 from django.db.models import Case, Count, Q, When
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 from .models import Sprint, Task
+from .reports import entries
 from .views import projects, rank, writable
 
 class SprintForm(forms.ModelForm):
@@ -87,8 +89,15 @@ def transition(request,pk,sprint_id):
             messages.error(request,"Complete the sprint that is running first.")
             return redirect("planning",pk=pk)
         sprint.state=target
-        sprint.save(update_fields=["state"])
+        items=list(sprint.tasks.exclude(type__in=("epic","subtask")))
+        if target=="active":
+            sprint.started=timezone.now()
+            sprint.committed={"points":sum(t.points or 0 for t in items),"items":len(items)}
+        else:
+            sprint.closed=timezone.now()
+            sprint.record=entries(items)
+        sprint.save(update_fields=["state","started","closed","committed","record"])
         if target=="closed":
             following=request.POST.get("next","")
-            sprint.tasks.exclude(status="done").update(sprint=project.sprints.filter(state="planned",pk=following).first() if following.isdecimal() and len(following)<19 else None)
+            sprint.tasks.exclude(status="done").update(sprinted=timezone.now(),sprint=project.sprints.filter(state="planned",pk=following).first() if following.isdecimal() and len(following)<19 else None)
     return redirect("planning",pk=pk)

@@ -85,7 +85,7 @@ def valid_reference(ref):
 
 def serialize_task(task):
     return {"id": str(task.pk), "project_id": str(task.project_id), "title": task.title,
-            "description": task.description, "status": task.status, "priority": task.priority,
+            "description": task.description, "status": task.status, "column": task.place.name, "priority": task.priority,
             "key": task.label, "type": task.type, "points": task.points, "parent_id": str(task.parent_id) if task.parent_id else None,
             "assignee_id": str(task.assignee_id) if task.assignee_id else None,
             "updated_at": task.updated.isoformat(),
@@ -108,7 +108,7 @@ def tasks_api(request):
             if not 1 <= limit <= 100 or after < 0: raise ValueError()
         except ValueError:
             return error("Invalid pagination")
-        tasks=Task.objects.select_related("project").filter(project__space=token.space,pk__gt=after)
+        tasks=Task.objects.select_related("project").prefetch_related("project__columns").filter(project__space=token.space,pk__gt=after)
         if "status" in request.GET:
             status=request.GET["status"]
             if status not in dict(Task.STATES): return error("Invalid status")

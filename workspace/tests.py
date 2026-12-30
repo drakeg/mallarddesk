@@ -985,7 +985,7 @@ class DraftFileTemplateTests(KnowledgeBase):
         self.assertIn('<div class="diagram"><pre><code class="language-mermaid">A --&gt; B&lt;script&gt;',html)
         self.assertNotIn("diagram",self.html("```sh\nls\n```"))
 
-class WorkItemTests(TestCase):
+class WorkItemBase(TestCase):
     def setUp(self):
         self.user,self.mate,self.viewer,self.outsider=(get_user_model().objects.create_user(n) for n in ("greg","sam","viewer","outsider"))
         self.space=Space.objects.create(name="Mad Mallard")
@@ -998,6 +998,7 @@ class WorkItemTests(TestCase):
     def item(self,title="Item",**more): return Task.objects.create(project=self.project,title=title,**more)
     def url(self,task,part=""): return f"/projects/{task.project_id}/tasks/{task.pk}/{part}"
 
+class WorkItemTests(WorkItemBase):
     def test_keys_and_numbers(self):
         self.assertEqual([self.item().label,self.item().label],["MD-1","MD-2"])
         second=Project.objects.create(space=self.space,name="Merch Drops")
@@ -1123,7 +1124,7 @@ class WorkItemTests(TestCase):
         for t in (a,b,sub): t.refresh_from_db()
         self.assertEqual((a.sprint,b.sprint,sub.sprint),(two,one,two))
 
-class HelpDeskTests(TestCase):
+class HelpDeskBase(TestCase):
     def setUp(self):
         self.agent,self.viewer=(get_user_model().objects.create_user(n) for n in ("agent","viewer"))
         self.space=Space.objects.create(name="Support")
@@ -1137,6 +1138,7 @@ class HelpDeskTests(TestCase):
         response=self.client.post("/help/open-door/",{**self.form,**more})
         return response,Task.objects.order_by("-pk").first()
 
+class HelpDeskTests(HelpDeskBase):
     def test_a_customer_sends_and_follows_a_request(self):
         response,task=self.send()
         self.assertRedirects(response,f"/help/request/{task.track}/?new=1")
@@ -1210,3 +1212,287 @@ class HelpDeskTests(TestCase):
         self.assertEqual((desk.kind,desk.key,desk.portal),("desk","IS",""))
         self.assertEqual(self.client.post(f"/projects/{desk.pk}/new/",{"title":"By phone","status":"backlog","priority":"low","customer":"Lee"}).status_code,302)
         self.assertEqual(desk.task_set.get().customer,"Lee")
+
+class ColumnTests(WorkItemBase):
+    def setUp(self):
+        super().setUp()
+        from .models import Column
+        self.columns=[Column.objects.create(project=self.project,name=n,category=c,position=i) for i,(n,c) in enumerate((("Ideas","backlog"),("Ready","todo"),("Doing","doing"),("Review","doing"),("Shipped","done")))]
+        self.project=Project.objects.get(pk=self.project.pk)
+    def names(self,q=""): return {c.name:[t.title for t in items] for c,_,items in self.client.get(self.base+q).context["columns"]}
+    def save(self,rows,**more):
+        data={}
+        for i,(column,name,kind,limit) in enumerate(rows): data|={f"id_{i}":getattr(column,"pk",""),f"name_{i}":name,f"category_{i}":kind,f"limit_{i}":limit}
+        return self.client.post(self.base+"columns/",{**data,**more})
+    def rows(self): return [(c,c.name,c.category,"") for c in self.columns]
+
+    def test_moving_between_columns_with_the_same_meaning(self):
+        a,b=self.item("A",status="doing"),self.item("B",status="doing")
+        self.assertEqual(self.names()["Doing"],["A","B"])
+        review=self.columns[3]
+        self.client.post(self.url(a,"move/"),{"status":review.pk,"before":""})
+        self.client.post(self.url(b,"fields/"),{"status":review.pk})
+        a.refresh_from_db()
+        self.assertEqual((a.status,a.get_status_display(),self.names()["Review"],self.names()["Doing"]),("doing","Review",["A","B"],[]))
+        self.assertIn("Moved from Doing to Review",a.events.values_list("action",flat=True))
+        self.assertContains(self.client.get(self.url(b)),"Status is now Review")
+        self.client.post(self.url(b,"move/"),{"status":review.pk,"before":a.pk})
+        self.assertEqual(self.names()["Review"],["B","A"])
+        full={"title":"A","type":"task","priority":"normal"}
+        self.client.post(self.url(a),{**full,"status":self.columns[4].pk})
+        a.refresh_from_db()
+        self.assertEqual((a.status,a.column,bool(a.completed)),("done",self.columns[4],True))
+        self.assertEqual(self.client.post(self.url(a),{**full,"status":"zzz"}).status_code,200)
+
+    def test_a_plain_status_from_an_app_picks_the_first_column(self):
+        from .ecosystem import create_integration_token
+        _,raw=create_integration_token(self.space,"App",["tasks:read","tasks:write"],self.user)
+        auth={"HTTP_AUTHORIZATION":"Bearer "+raw}
+        task=self.item("A",status="doing",column=self.columns[3])
+        send=lambda status:self.client.patch(f"/api/v1/tasks/{task.pk}/",json.dumps({"status":status}),content_type="application/json",**auth).json()["item"]
+        self.assertEqual((send("doing")["column"],send("done")["column"],send("doing")["column"]),("Review","Shipped","Doing"))
+        self.assertEqual(self.client.get("/api/v1/tasks/?status=doing",**auth).json()["items"][0]["status"],"doing")
+
+    def test_changing_the_columns_loses_no_work(self):
+        a,b,c=self.item("A",status="doing"),self.item("B",status="doing",column=self.columns[3]),self.item("C",status="backlog")
+        rows=self.rows()
+        rows[2],rows[3]=rows[3],rows[2]
+        self.save(rows)
+        self.assertEqual((self.names()["Doing"],self.names()["Review"]),(["A"],["B"]))
+        # Without the Ideas column its work shows in the nearest open one; without Review, in Doing.
+        self.save(rows[1:],remove=1)
+        found=self.names()
+        self.assertEqual((list(found),found["Ready"],found["Doing"]),(["Ready","Doing","Shipped"],["C"],["A","B"]))
+        shipped=[(self.columns[1],"Ready","todo","1"),(self.columns[2],"Doing","done",""),(self.columns[4],"Shipped","done","")]
+        self.save(shipped)
+        a.refresh_from_db()
+        self.assertEqual((a.status,bool(a.completed),self.names()["Doing"]),("done",True,["A","B"]))
+        self.save([],standard=1)
+        self.assertEqual(self.names()["Done"],["A","B"])
+
+    def test_columns_are_checked_and_only_for_managers(self):
+        before=list(self.project.columns.values_list("name",flat=True))
+        for bad in ([(None,"Only","done","")],[(None,"A","todo",""),(None,"a","done","")],[(None,"A","zzz",""),(None,"B","done","")],[(None,"A","todo","0"),(None,"B","done","")],[(None,"A","todo",""),(None,"B","doing","")]): self.save(bad)
+        self.assertEqual(list(self.project.columns.values_list("name",flat=True)),before)
+        for user,code in ((self.mate,403),(self.viewer,403),(self.outsider,404)):
+            self.client.force_login(user)
+            self.assertEqual(self.save(self.rows()).status_code,code)
+        from .models import Column
+        other=Project.objects.create(space=self.rival,name="Hidden")
+        theirs=Column.objects.create(project=other,name="Theirs",category="todo")
+        self.client.force_login(self.user)
+        self.save([(theirs,"Taken","todo",""),*self.rows()])
+        theirs.refresh_from_db()
+        self.assertEqual((theirs.name,theirs.project),("Theirs",other))
+        self.assertEqual(self.client.post(self.url(self.item(),"move/"),{"status":theirs.pk}).status_code,403)
+
+class FilterTests(WorkItemBase):
+    def test_saved_filters(self):
+        from .models import SavedFilter
+        self.item("Bug",type="bug")
+        save=lambda name,query,**more:self.client.post(self.base+"filters/",{"name":name,"query":query,**more})
+        self.assertRedirects(save("Bugs","type=bug&evil=1&q="),self.base+"?type=bug")
+        save("Team","priority=high&type=bug",shared=1)
+        page=self.client.get(self.base+"?type=bug")
+        self.assertEqual((page.context["current_filter"].name,len(page.context["saved_filters"])),("Bugs",2))
+        self.client.force_login(self.viewer)
+        self.assertEqual([f.name for f in self.client.get(self.base).context["saved_filters"]],["Team"])
+        self.assertEqual(save("Mine","q=x",shared=1).status_code,403)
+        save("Mine","q=x")
+        bugs,team=SavedFilter.objects.get(name="Bugs"),SavedFilter.objects.get(name="Team")
+        self.assertEqual([self.client.post(self.base+"filters/",{"delete":f.pk}).status_code for f in (bugs,team)],[404,403])
+        self.client.force_login(self.outsider)
+        self.assertEqual(save("No","q=x").status_code,404)
+        self.client.force_login(self.user)
+        self.client.post(self.base+"filters/",{"delete":team.pk})
+        self.assertEqual(set(SavedFilter.objects.values_list("name",flat=True)),{"Bugs","Mine"})
+
+class ReportTests(WorkItemBase):
+    def test_burndown_and_velocity(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import Sprint
+        now=timezone.now(); today=timezone.localdate()
+        sprint=Sprint.objects.create(project=self.project,name="One",starts=today-timedelta(days=3),ends=today+timedelta(days=3))
+        a,b,c=(self.item(n,points=p,sprint=sprint) for n,p in (("A",3),("B",5),("C",2)))
+        self.item("Sub",type="subtask",parent=a,points=9,sprint=sprint)
+        go=lambda state:self.client.post(f"{self.base}planning/{sprint.pk}/",{"state":state})
+        go("active")
+        Sprint.objects.filter(pk=sprint.pk).update(started=now-timedelta(days=3))
+        Task.objects.filter(pk__in=[a.pk,b.pk]).update(sprinted=now-timedelta(days=4))
+        Task.objects.filter(pk=c.pk).update(sprinted=now-timedelta(days=1))
+        Task.objects.filter(pk=a.pk).update(status="done",completed=now-timedelta(days=2))
+        chart=self.client.get(self.base+"reports/").context["chart"]
+        self.assertEqual(([d["value"] for d in chart["dots"]],chart["unit"],chart["total"]),([8,8,5,7,7],"points",10))
+        go("closed")
+        sprint.refresh_from_db(); b.refresh_from_db()
+        self.assertEqual((sprint.committed,b.sprint,len(sprint.record)),({"points":10,"items":3},None,3))
+        page=self.client.get(self.base+"reports/")
+        self.assertEqual([d["value"] for d in page.context["chart"]["dots"]],[8,8,5,7,7])
+        self.assertEqual([(g["first"],g["second"]) for g in page.context["velocity"]["groups"]],[(10,3)])
+        self.assertEqual((page.context["pace"],page.context["backlog"],page.context["sprints_left"]),("3",7,3))
+        self.assertContains(page,"about 3 more sprints")
+
+    def test_a_sprint_from_before_records(self):
+        from .models import Sprint
+        old=Sprint.objects.create(project=self.project,name="Old",starts="2026-01-01",ends="2026-01-14",state="closed")
+        self.item("Done",points=4,sprint=old,status="done")
+        page=self.client.get(self.base+"reports/")
+        self.assertContains(page,"before daily numbers were kept")
+        self.assertContains(page,"Not recorded")
+        self.assertEqual(page.context["pace"],"4")
+
+    def test_empty_and_private(self):
+        self.assertContains(self.client.get(self.base+"reports/"),"No sprints")
+        self.assertEqual(self.client.get(self.base+"reports/?sprint=zzz&days=x").status_code,200)
+        self.client.force_login(self.outsider)
+        self.assertEqual(self.client.get(self.base+"reports/").status_code,404)
+
+class HelpCenterTests(HelpDeskBase):
+    def file(self,name="photo.png",data=PNG):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return SimpleUploadedFile(name,data)
+    def page(self,title,body="",**more): return self.desk.pages.create(title=title,body=body,**more)
+
+    def test_articles_show_only_what_is_public(self):
+        from .models import Attachment
+        secret=self.page("Staff notes","private words")
+        article=self.page("Reset a code","See [[Staff notes]] and [[Wifi]] and HD-1")
+        wifi=self.page("Wifi","Office is fast",public=True)
+        shown,hidden=(Attachment.objects.create(project=self.desk,page=p,name="a.png",kind="image/png",size=1,data=PNG) for p in (article,secret))
+        article.body+=f"\n\n![x](/projects/{self.desk.pk}/knowledge/files/{shown.pk}/)"
+        article.save()
+        Task.objects.create(project=self.desk,title="Someone's request")
+        self.client.force_login(self.agent)
+        toggle=lambda page,on:self.client.post(f"{self.base}knowledge/{page.pk}/public/",{"public":on})
+        toggle(article,1)
+        self.client.logout()
+        listing=self.client.get("/help/open-door/")
+        self.assertEqual({p.title for p in listing.context["articles"]},{"Reset a code","Wifi"})
+        self.assertEqual({p.title for p in self.client.get("/help/open-door/?q=office").context["articles"]},{"Wifi"})
+        self.assertEqual(len(self.client.get("/help/open-door/?q=private").context["articles"]),0)
+        read=self.client.get(f"/help/open-door/articles/{article.pk}/")
+        self.assertContains(read,f'src="/help/open-door/files/{shown.pk}/"')
+        self.assertContains(read,f'href="/help/open-door/articles/{wifi.pk}/"')
+        for private in ("/projects/","Someone","Support","agent"): self.assertNotContains(read,private)
+        self.assertEqual(self.client.get(f"/help/open-door/files/{shown.pk}/").status_code,200)
+        for url in (f"articles/{secret.pk}/",f"files/{hidden.pk}/"): self.assertEqual(self.client.get("/help/open-door/"+url).status_code,404,url)
+        self.assertEqual(self.client.get(f"/help/wrong/articles/{article.pk}/").status_code,404)
+        for user,code in ((self.viewer,403),(self.agent,302)):
+            self.client.force_login(user)
+            self.assertEqual(toggle(article,0).status_code,code)
+        self.client.logout()
+        self.assertEqual(self.client.get(f"/help/open-door/articles/{article.pk}/").status_code,404)
+        self.assertEqual(self.client.get(f"/help/open-door/files/{shown.pk}/").status_code,404)
+        Project.objects.filter(pk=self.desk.pk).update(portal="")
+        self.assertEqual(self.client.get(f"/help/open-door/articles/{wifi.pk}/").status_code,404)
+
+    def test_files_reach_the_other_side_but_notes_do_not(self):
+        from .models import Attachment
+        _,task=self.send(files=[self.file(),self.file("log.txt",b"x")])
+        self.assertEqual(task.files.count(),2)
+        track=f"/help/request/{task.track}/"
+        self.client.post(track,{"body":"","files":[self.file("more.svg",b"<svg/>")]})
+        self.client.force_login(self.agent)
+        say=lambda how,name:self.client.post(self.base+"comments/",{"task":task.pk,"body":"","send":how,"files":[self.file(name)]})
+        say("reply","answer.png"); say("note","internal.png")
+        self.assertContains(self.client.get(f"{self.base}tasks/{task.pk}/"),"internal.png")
+        ids=dict(Attachment.objects.values_list("name","pk"))
+        self.client.logout()
+        page=self.client.get(track)
+        for name in ("photo.png","log.txt","more.svg","answer.png"):
+            self.assertContains(page,name)
+            self.assertEqual(self.client.get(f"{track}files/{ids[name]}/").status_code,200,name)
+        self.assertNotContains(page,"internal.png")
+        self.assertEqual(self.client.get(f"{track}files/{ids['internal.png']}/").status_code,404)
+        self.assertIn("attachment",self.client.get(f"{track}files/{ids['more.svg']}/")["Content-Disposition"])
+        _,other=self.send()
+        self.assertEqual(self.client.get(f"/help/request/{other.track}/files/{ids['photo.png']}/").status_code,404)
+        team=f"{self.base}knowledge/files/{ids['photo.png']}/"
+        self.assertEqual(self.client.get(team).status_code,302)
+        self.client.force_login(self.viewer)
+        self.assertEqual((self.client.get(team).status_code,self.client.post(team+"delete/").status_code),(200,403))
+        self.client.force_login(get_user_model().objects.create_user("stranger"))
+        self.assertEqual(self.client.get(team).status_code,404)
+        mate=get_user_model().objects.create_user("mate")
+        Membership.objects.create(space=self.space,user=mate,role="member")
+        self.client.force_login(mate)
+        self.assertEqual(self.client.post(team+"delete/").status_code,403)
+        self.client.force_login(self.agent)
+        self.client.post(team+"delete/")
+        self.assertFalse(Attachment.objects.filter(pk=ids["photo.png"]).exists())
+        # Tidying up after pages must never take a request's files.
+        from . import files
+        from django.utils import timezone
+        Attachment.objects.update(created=timezone.now()-__import__("datetime").timedelta(days=3))
+        files.tidy(self.desk)
+        self.assertEqual(Attachment.objects.count(),4)
+
+    def test_too_much_is_refused_and_the_words_stay(self):
+        from unittest.mock import patch
+        response,task=self.send(files=[self.file()]*6)
+        self.assertContains(response,"up to 5 files")
+        self.assertContains(response,"It is &lt;b&gt;broken")
+        self.assertIsNone(task)
+        for name in ("FILE_LIMIT","CUSTOMER_LIMIT","CUSTOMER_HOURLY","SPACE_LIMIT"):
+            with patch("workspace.files."+name,3): self.assertEqual(self.send(files=[self.file()])[1],None,name)
+        _,task=self.send()
+        with patch("workspace.files.FILE_LIMIT",3):
+            self.assertContains(self.client.post(f"/help/request/{task.track}/",{"body":"Long story","files":[self.file()]}),"Long story</textarea>")
+            self.client.force_login(self.agent)
+            back=self.client.post(self.base+"comments/",{"task":task.pk,"body":"Long answer","send":"reply","files":[self.file()]},follow=True)
+        self.assertContains(back,"Long answer</textarea>")
+        self.assertEqual(task.comments.count(),0)
+        self.assertNotContains(self.client.get(f"{self.base}tasks/{task.pk}/"),"Long answer")
+
+    def test_saved_replies(self):
+        _,task=self.send()
+        self.client.force_login(self.agent)
+        url=self.base+"replies/"
+        self.client.post(url,{"title":"Hello","body":"Hi {name}, about {number} {other}"})
+        self.page("Wifi","x",public=True)
+        page=self.client.get(f"{self.base}tasks/{task.pk}/")
+        self.assertContains(page,"Hi Pat, about HD-1 {other}")
+        self.assertContains(page,"http://testserver/help/open-door/articles/")
+        reply=self.desk.replies.get()
+        self.client.post(url,{"reply":reply.pk,"title":"","body":"x"})
+        self.client.post(url,{"reply":reply.pk,"title":"Bye","body":"x"})
+        self.assertEqual(self.desk.replies.get().title,"Bye")
+        self.client.force_login(self.viewer)
+        self.assertEqual((self.client.get(url).status_code,self.client.post(url,{"title":"a","body":"b"}).status_code),(200,403))
+        self.client.force_login(self.agent)
+        elsewhere=Project.objects.create(space=Space.objects.create(name="Rival"),name="Desk",kind="desk")
+        theirs=elsewhere.replies.create(title="Theirs",body="x")
+        self.assertEqual((self.client.post(url,{"reply":theirs.pk,"delete":1}).status_code,self.client.get(f"/projects/{elsewhere.pk}/replies/").status_code),(404,404))
+        self.client.post(url,{"reply":reply.pk,"delete":1})
+        self.assertFalse(self.desk.replies.exists())
+
+    def test_numbers(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        now=timezone.now()
+        make=lambda ago,**more:Task.objects.create(project=self.desk,title="x",created=now-timedelta(hours=ago),**more)
+        fast=make(40,responded=now-timedelta(hours=39),assignee=self.agent,status="done"); slow=make(50,responded=now-timedelta(hours=40)); make(24*60)
+        Task.objects.filter(pk=fast.pk).update(completed=now-timedelta(hours=30))
+        self.client.force_login(self.agent)
+        got=self.client.get(self.base+"reports/").context
+        self.assertEqual([got[k] for k in ("received","resolved","open","late","first_reply","first_share","solution","solution_share")],[2,1,2,2,"5.5 hours","50%","10 hours","100%"])
+        self.assertEqual(got["people"],[("agent",1,"10 hours")])
+        self.assertEqual(self.client.get(self.base+"reports/?days=90").context["received"],3)
+        for g in ("7","30","90"): self.assertEqual(sum(x["first"] for x in self.client.get(self.base+"reports/?days="+g).context["chart"]["groups"]),2 if g!="90" else 3)
+
+    def test_customers_see_the_sites_time(self):
+        from datetime import datetime, timezone as tz
+        SiteConfiguration=__import__("workspace.models",fromlist=["x"]).SiteConfiguration
+        SiteConfiguration.objects.update_or_create(pk=1,defaults={"timezone":"America/New_York"})
+        _,task=self.send()
+        Task.objects.filter(pk=task.pk).update(created=datetime(2026,12,30,4,53,tzinfo=tz.utc))
+        self.assertContains(self.client.get(f"/help/request/{task.track}/"),"29 Dec 2026, 23:53")
+
+class NameTests(TestCase):
+    def test_an_older_signing_key_still_opens_what_it_signed(self):
+        import os, subprocess, sys
+        code="from django.core import signing; import django; django.setup(); from django.conf import settings; old=settings.SECRET_KEY_FALLBACKS[0]; assert old!=settings.SECRET_KEY and len(settings.SECRET_KEY)==128; print(signing.loads(signing.dumps('hello',key=old)))"
+        env={**os.environ,"DJANGO_SETTINGS_MODULE":"app.settings","VERCEL":"1","PGHOST":"db.example","PGPASSWORD":"a-long-database-password","SECRET_KEY":"","DEBUG":"0"}
+        for name in ("DB_HOST","DB_PASSWORD"): env.pop(name,None)
+        self.assertEqual(subprocess.run([sys.executable,"-c",code],env=env,capture_output=True,text=True).stdout.strip(),"hello")

@@ -22,3 +22,10 @@ General application settings are available at /settings/ to system administrator
 The /installation/ diagnostic page works without database-backed authentication or templates. It distinguishes unavailable database and pending migrations without exposing connection credentials. It is read-only: database selection and secure persistence remain outstanding.
 
 Integration credentials are managed by a workspace owner/admin at `/spaces/<id>/integrations/`. Bearer tokens are shown only once, stored as SHA-256 hashes, bound to one workspace, and may be revoked immediately. Integration is disabled by default until a token is explicitly created. Require HTTPS for remote integrations; avoid connecting a publicly accessible preview to production agent workloads.
+
+## Database name
+New installations use the database and user `mallarddesk`. Installations from before December 2026 used `workstead` for both.
+- **Docker Compose with the defaults:** run `docker compose up -d --build` as usual. `upgrade_names.py` renames both before migrations. Back up first with `docker compose exec db pg_dump -U workstead workstead > backup.sql`.
+- **You set DB_NAME or DB_USER yourself, or the database is Neon through Vercel:** nothing changes.
+- **DB_HOST is set without DB_NAME, outside Docker:** the default used to be `workstead`. Set `DB_NAME=workstead` to keep using it, or run `python upgrade_names.py` once.
+- **Going back to an earlier release after the rename:** start it with `DB_NAME=mallarddesk` and `DB_USER=mallarddesk`.

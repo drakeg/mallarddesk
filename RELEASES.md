@@ -80,3 +80,7 @@ Unreleased: documentation workspace.
 - Type MD-12 anywhere in the workspace to link a work item. `#12` still works inside a project, and existing tasks keep their numbers.
 - Opening a task now shows its page; the full form moved to `/edit/`.
 - Migrations 0014 and 0015 add columns and tables, and give existing projects a key and existing tasks a number.
+
+Unreleased: reports (sprint burndown, velocity and a backlog forecast; help desk volume, reply and solution times), board columns of your own with limits, saved filters, a help center with public articles, saved replies, and files on tasks and requests. Customers see times in the site's timezone. The API adds a task's `column`; `status` keeps its four values, so connected apps work unchanged. Migration 0016 only adds tables and columns. Sprints completed before this release count toward velocity but have no burndown.
+
+Unreleased, names: the default database and database user are now `mallarddesk`. A Docker installation with the older defaults is renamed by itself at its next start, before migrations; nothing in it changes. See docs/OPERATIONS.md for other set-ups and for going back. The signing key made from the database password has a new text, and the older key still opens what it signed, so nobody is signed out.

@@ -10,7 +10,17 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from .models import Space, Membership, Project, Task, TaskEvent
 DATE = forms.DateInput(format="%Y-%m-%d",attrs={"type":"date"})
-class TaskForm(forms.ModelForm):
+class StatusField:
+    """Status as a project's own columns. The model keeps both the column and what it counts as."""
+    def offer_columns(self,project,task):
+        self.fields["status"]=forms.ChoiceField(label="Status",choices=project.states)
+        first=project.column(self.initial.get("status") or task.status)
+        self.initial["status"]=task.place.key if task.pk else first.key if first else project.states[0][0]
+    def clean_status(self):
+        column=self.instance.project.column(self.cleaned_data["status"])
+        self.instance.column=column if column.pk else None
+        return column.category
+class TaskForm(StatusField,forms.ModelForm):
     class Meta:
         model = Task
         fields = ["title","type","description","status","priority","assignee","parent","points","due","labels","customer","customer_email"]
@@ -19,7 +29,7 @@ class TaskForm(forms.ModelForm):
     def __init__(self,*args,project,**kwargs):
         super().__init__(*args,**kwargs)
         self.fields["assignee"].queryset = people(project)
-        self.fields["status"].choices = project.states
+        self.offer_columns(project,self.instance)
         for name in (("type","parent","points") if project.desk else ("customer","customer_email")): del self.fields[name]
         if not project.desk:
             self.fields["type"].required = False
@@ -54,13 +64,14 @@ def writable(user,project):
 def home(request):
     items = active(Task.objects.filter(project__space__membership__user=request.user),"project__")
     mine = Space.objects.filter(membership__user=request.user).order_by("name")
-    return render(request,"home.html",{"archived_spaces":mine.filter(archived__isnull=False),"projects":active(projects(request.user)).select_related("space").order_by("space__name","name").annotate(total=Count("task"),done=Count("task",filter=Q(task__status="done"))),"spaces":mine.filter(archived__isnull=True),"recent":items.select_related("project").order_by("-updated")[:8],"open_count":items.exclude(status="done").count(),"due_count":items.exclude(status="done").filter(due__lte=timezone.localdate()).count()})
+    return render(request,"home.html",{"archived_spaces":mine.filter(archived__isnull=False),"projects":active(projects(request.user)).select_related("space").order_by("space__name","name").annotate(total=Count("task"),done=Count("task",filter=Q(task__status="done"))),"spaces":mine.filter(archived__isnull=True),"recent":items.select_related("project").prefetch_related("project__columns").order_by("-updated")[:8],"open_count":items.exclude(status="done").count(),"due_count":items.exclude(status="done").filter(due__lte=timezone.localdate()).count()})
 @login_required
 def board(request,pk):
     project=get_object_or_404(projects(request.user).select_related("space"),pk=pk)
     if project.desk and "view" not in request.GET:
         from .desk import queue
         return queue(request,project)
+    from . import filters
     everything=project.task_set.select_related("assignee","parent").prefetch_related("external_references").order_by("position","pk")
     labels=sorted({label for text in project.task_set.exclude(labels="").values_list("labels",flat=True) for label in split_labels(text)},key=str.lower)
     chosen={key:request.GET.get(key,"").strip() for key in ("q","type","epic","assignee","priority","label","due")}
@@ -82,8 +93,8 @@ def board(request,pk):
     if chosen["label"]: items=[t for t in items if chosen["label"].lower() in [l.lower() for l in split_labels(t.labels)]]
     kept=request.GET.copy()
     kept.pop("view",None)
-    return render(request,"board.html",{"project":project,"columns":[(key,label,[t for t in items if t.status==key and t.type!="epic"]) for key,label in project.states],"sprint":sprint,"in_sprint":in_sprint,"types":Task.TYPES[:-1],"epics":project.task_set.filter(type="epic").order_by("title"),"write":writable(request.user,project),"items":items,
-        "chosen":chosen,"filtered":any(chosen.values()),"filters_open":any(v for k,v in chosen.items() if k!="q"),"labels":labels,"people":people(project).exclude(pk=request.user.pk),"priorities":[("high","High"),("normal","Normal"),("low","Low")],
+    return render(request,"board.html",{"project":project,"columns":[(c,c.name,[t for t in items if t.place.key==c.key and t.type!="epic"]) for c in project.board_columns],"sprint":sprint,"in_sprint":in_sprint,"types":Task.TYPES[:-1],"epics":project.task_set.filter(type="epic").order_by("title"),"write":writable(request.user,project),"items":items,
+        "chosen":chosen,"filtered":any(chosen.values()),"filters_open":any(v for k,v in chosen.items() if k!="q"),**filters.context(request,project),"labels":labels,"people":people(project).exclude(pk=request.user.pk),"priorities":[("high","High"),("normal","Normal"),("low","Low")],
         "kept":kept.urlencode(),"query_string":request.GET.urlencode(),"list_view":request.GET.get("view")=="list"})
 def split_labels(text):
     return [label.strip() for label in text.split(",") if label.strip()]
@@ -132,17 +143,17 @@ def move(request,pk,task_id):
     project=get_object_or_404(projects(request.user),pk=pk)
     if not writable(request.user,project): return HttpResponseForbidden()
     task=get_object_or_404(project.task_set,pk=task_id)
-    status=request.POST.get("status")
-    if status not in dict(Task.STATES): return HttpResponseForbidden()
+    column=project.column(request.POST.get("status"))
+    if not column: return HttpResponseForbidden()
     with transaction.atomic():
         Project.objects.select_for_update().get(pk=project.pk)
         if request.POST.get("before"): rank(project,task,request.POST["before"])
-        elif "before" in request.POST: rank(project,task,after=project.task_set.filter(status=status).exclude(pk=task.pk).order_by("position","pk").last())
+        elif "before" in request.POST: rank(project,task,after=next((t for t in project.task_set.filter(status=column.category).exclude(pk=task.pk).order_by("-position","-pk") if t.place.key==column.key),None))
         previous=task.get_status_display()
-        moved=task.status!=status
+        moved=task.status!=column.category or task.place.key!=column.key
         if moved:
-            task.status=status
-            task.save(update_fields=["status","updated"])
+            task.put(column)
+            task.save(update_fields=["status","column","updated"])
         # Changing the order alone is not a change to the task.
         if moved: TaskEvent.objects.create(task=task,actor=request.user,action=f"Moved from {previous} to {task.get_status_display()}")
     # Back to the same view and filters. Only the query is taken, so this can't lead to another site.

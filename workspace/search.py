@@ -17,7 +17,7 @@ def find(user,query):
     if not query:
         return [{"kind":"Project","title":p.name,"detail":p.space.name,"url":reverse("board",args=[p.pk])} for p in mine.order_by("name")[:LIMIT]]
     spaces=Space.objects.filter(membership__user=user,archived__isnull=True,name__icontains=query).order_by("name")[:LIMIT]
-    tasks=active(Task.objects.filter(project__space__membership__user=user),"project__").select_related("project")
+    tasks=active(Task.objects.filter(project__space__membership__user=user),"project__").select_related("project").prefetch_related("project__columns")
     number=query.removeprefix("#")
     match=Q(title__icontains=query)|Q(description__icontains=query)|Q(labels__icontains=query)|Q(external_references__external_id__iexact=query)
     if number.isdecimal() and len(number)<19: match|=Q(number=number)

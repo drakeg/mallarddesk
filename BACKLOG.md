@@ -13,15 +13,15 @@ Status: ready = actionable; planned = dependency not complete. IDs map to SPRINT
 | KB-202 | P1 | Done | Document editing, attachments and Mermaid | KB-201 |
 | KB-203 | P1 | Done | Revisions, templates, drafts and publishing | KB-202 |
 | KB-204 | P1 | Done | Search and cross-links | KB-203 |
-| AG-301 | P1 | In progress | Types, epics, subtasks, points, links (done); custom columns and fields | Sprint 2 |
+| AG-301 | P1 | In progress | Types, epics, subtasks, points, links, custom columns, saved filters (done); custom fields | Sprint 2 |
 | AG-302 | P1 | Done | Backlog and sprint planning | AG-301 |
-| AG-303 | P1 | Next | Delivery reports | AG-302 |
+| AG-303 | P1 | Done | Delivery reports | AG-302 |
 | IN-401 | P1 | In progress | Comments, mentions, notifications (done); email and preferences | Sprint 3 |
 | IN-402 | P1 | Planned | REST API and scoped credentials | Sprint 3 |
 | IN-403 | P1 | Planned | SCM, MCP, CLI and webhooks | IN-402 |
 | IN-404 | P2 | Planned | Concurrent document editing | KB-203 |
 | HD-601 | P1 | Done | Help desk: queues, customer form, private request page, response times | AG-301 |
-| HD-602 | P1 | Next | Help desk: public help articles, saved replies, files on requests, satisfaction | HD-601 |
+| HD-602 | P1 | In progress | Help desk: public help articles, saved replies, files on requests, numbers (done); satisfaction | HD-601 |
 | HD-603 | P2 | Planned | Requests and replies by email (needs a free mail route) | HD-602 |
 | OP-501 | P1 | Planned | Migration | Sprint 4 |
 | OP-502 | P1 | Planned | Backup/export and branding | Sprint 4 |
@@ -30,8 +30,9 @@ Status: ready = actionable; planned = dependency not complete. IDs map to SPRINT
 
 ## Known gaps
 - No email: customers follow a request through its private link, and people see notifications only in the app.
-- Board columns are fixed. Response times count nights and weekends.
-- The API reads types, points, keys and parents but can't set them, and has no comments yet.
+- Response times count nights and weekends.
+- Burndown and planned-against-finished numbers start with the first sprint started after this release. Work moved out of a sprint while it runs leaves its burndown.
+- The API reads types, columns, points, keys and parents but can't set them, and has no comments yet.
 - Development server, debug mode and default credentials: local testing only.
 - Django admin is global staff administration, not delegated workspace administration.
 - Browser checks are run by hand with Playwright; they are not in CI yet. No screen reader test has been done.
@@ -39,7 +40,7 @@ Status: ready = actionable; planned = dependency not complete. IDs map to SPRINT
 - Tasks, pages and projects can't be deleted. Pages and projects can be archived; tasks only with their project.
 - Pages are listed by title; there is no hand-made order yet.
 - Drafts are saved by hand, not automatically. Files and drafts are not in the API yet.
-- Files are kept in the database: 4 MB each, 200 MB per workspace. Neon's free database is small, so watch its size.
+- Files are kept in the database: 4 MB per message, 200 MB per workspace, of which customers can fill 100 MB. Neon's free database is small, so watch its size.
 - License decision and dependency license review outstanding.
 
 Triage new defects by customer impact, security and reproducibility. Record acceptance criteria and evidence before closing.
