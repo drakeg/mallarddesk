@@ -60,7 +60,7 @@ if HOSTED or os.getenv("PRODUCTION") == "1":
     if HOSTED or os.getenv("TRUST_PROXY") == "1":
         SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO","https")
 
-MIDDLEWARE += ["workspace.middleware.FirstRunMiddleware","workspace.middleware.TimezoneMiddleware"]
+MIDDLEWARE += ["workspace.middleware.FirstRunMiddleware","workspace.middleware.TimezoneMiddleware","workspace.webhooks.WebhookMiddleware"]
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME":"django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME":"django.contrib.auth.password_validation.MinimumLengthValidator","OPTIONS":{"min_length":12}},

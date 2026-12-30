@@ -74,6 +74,10 @@ def authenticate(request, scope):
         if token.renews and token.expires_at:
             token.expires_at=now+TOKEN_LIFETIME
         token.save(update_fields=["window_started","window_count","last_used_at","expires_at"])
+    from .webhooks import running
+    state=running.get()
+    # An app's regular calls also give undelivered events another try.
+    if state: state.update(token=token.pk,due=True)
     return token
 
 PROVIDERS = ("paperclip", "tickets", "github")
@@ -83,9 +87,48 @@ def valid_reference(ref):
     return (isinstance(external_id, str) and 0 < len(external_id) <= 160 and
             isinstance(url, str) and len(url) <= 200 and (not url or url.startswith("https://")))
 
+def own_values(task):
+    from .custom import rows
+    return {field.name: value for field, value in rows(task)}
+
+EXTRA = {"type", "points", "parent_id", "fields"}
+
+def place(body, project, task):
+    """Puts type, points, parent and the project's own fields on a task that isn't saved yet. Returns what is wrong, if anything."""
+    from .custom import from_api, put
+    from .views import misplaced
+    if project.desk and (body.get("type", "request") != "request" or {"points", "parent_id"} & set(body)):
+        return "Requests have no type, points or parent"
+    kind, parent = body.get("type", task.type), task.parent
+    if not project.desk and (not isinstance(kind, str) or kind not in dict(Task.TYPES[:-1])):
+        return "Invalid type"
+    if "points" in body:
+        points = body["points"]
+        if points is not None and (type(points) is not int or not 0 <= points <= 999): return "Invalid points"
+        task.points = points
+    if "parent_id" in body:
+        number, parent = body["parent_id"], None
+        if number is not None:
+            if type(number) not in (int, str) or not str(number).isascii() or not str(number).isdecimal() or len(str(number)) > 18: return "Invalid parent"
+            parent = project.task_set.filter(pk=number).exclude(pk=task.pk).first()
+            if not parent: return "Parent not found in this project"
+    if not project.desk and {"type", "parent_id"} & set(body):
+        wrong = misplaced(task, kind, parent)
+        if wrong: return wrong
+        task.type, task.parent = kind, parent
+        # Epics are never in a sprint, and subtasks go with what they are part of.
+        if kind == "epic": task.sprint = None
+        elif kind == "subtask": task.sprint = parent.sprint
+    if "fields" in body:
+        values, wrong = from_api(project, body["fields"])
+        if wrong: return wrong
+        put(task, values)
+    return ""
+
 def serialize_task(task):
     return {"id": str(task.pk), "project_id": str(task.project_id), "title": task.title,
             "description": task.description, "status": task.status, "column": task.place.name, "priority": task.priority,
+            "fields": own_values(task),
             "key": task.label, "type": task.type, "points": task.points, "parent_id": str(task.parent_id) if task.parent_id else None,
             "assignee_id": str(task.assignee_id) if task.assignee_id else None,
             "updated_at": task.updated.isoformat(),
@@ -108,7 +151,7 @@ def tasks_api(request):
             if not 1 <= limit <= 100 or after < 0: raise ValueError()
         except ValueError:
             return error("Invalid pagination")
-        tasks=Task.objects.select_related("project").prefetch_related("project__columns").filter(project__space=token.space,pk__gt=after)
+        tasks=Task.objects.select_related("project").prefetch_related("project__columns","project__custom_fields").filter(project__space=token.space,pk__gt=after)
         if "status" in request.GET:
             status=request.GET["status"]
             if status not in dict(Task.STATES): return error("Invalid status")
@@ -132,7 +175,7 @@ def tasks_api(request):
         body = json.loads(request.body)
     except (ValueError, UnicodeDecodeError):
         return error("Invalid JSON")
-    if not isinstance(body, dict) or set(body) - {"project_id", "title", "description", "status", "priority", "reference"}:
+    if not isinstance(body, dict) or set(body) - {"project_id", "title", "description", "status", "priority", "reference"} - EXTRA:
         return error("Unsupported fields")
     try:
         project = Project.objects.get(pk=body.get("project_id"), space=token.space)
@@ -151,6 +194,10 @@ def tasks_api(request):
     if ref is not None and (not isinstance(ref, dict) or set(ref) != {"provider", "external_id", "url"} or
                             ref.get("provider") not in PROVIDERS or not valid_reference(ref)):
         return error("Invalid reference")
+    task = Task(project=project, title=title.strip(), description=description, status=status, priority=priority)
+    wrong = place(body, project, task)
+    if wrong:
+        return error(wrong)
     with transaction.atomic():
         if ref:
             project = Project.objects.select_for_update().get(pk=project.pk)
@@ -158,7 +205,7 @@ def tasks_api(request):
                                            external_references__external_id=ref["external_id"]).first()
             if existing:
                 return JsonResponse({"version": "1", "item": serialize_task(existing), "replayed": True})
-        task = Task.objects.create(project=project, title=title.strip(), description=description, status=status, priority=priority)
+        task.save()
         if ref:
             ExternalReference.objects.create(task=task, provider=ref["provider"], external_id=ref["external_id"], external_url=ref["url"])
         TaskEvent.objects.create(task=task, action=f"Created via {token.name}")
@@ -183,7 +230,7 @@ def task_api(request, task_id):
         body=json.loads(request.body)
     except (ValueError, UnicodeDecodeError):
         return error("Invalid JSON")
-    if not isinstance(body, dict) or not body or set(body) - {"status", "title", "description", "priority"}:
+    if not isinstance(body, dict) or not body or set(body) - {"status", "title", "description", "priority"} - EXTRA:
         return error("Unsupported fields")
     if "status" in body and (not isinstance(body["status"],str) or body["status"] not in dict(Task.STATES)):
         return error("Invalid status")
@@ -198,9 +245,13 @@ def task_api(request, task_id):
         expected=request.headers.get("If-Unmodified-Since-Version")
         if expected and expected != task.updated.isoformat():
             return error("Task changed; reload before updating",409)
-        for k,v in body.items():
-            setattr(task,k,v.strip() if k=="title" else v)
-        task.save(update_fields=[*body.keys(),"updated"])
+        wrong=place(body,task.project,task)
+        if wrong: return error(wrong)
+        plain=[k for k in body if k not in EXTRA]
+        for k in plain:
+            setattr(task,k,body[k].strip() if k=="title" else body[k])
+        task.save(update_fields=[*plain,"type","points","parent","sprint","custom","updated"])
+        if "type" in body or "parent_id" in body: task.children.filter(type="subtask").update(sprint=task.sprint)
         TaskEvent.objects.create(task=task,action=f"Updated via {token.name}")
     return JsonResponse({"version": "1", "item": serialize_task(task)})
 
@@ -241,13 +292,69 @@ def task_reference_api(request, task_id, provider):
         TaskEvent.objects.create(task=task, action=(f"Linked to {ref['external_id']} via {token.name}" if ref else f"Unlinked from {provider} via {token.name}")[:200])
     return JsonResponse({"version": "1", "item": serialize_task(task)})
 
+def serialize_comment(comment):
+    return {"id": str(comment.pk), "task_id": str(comment.task_id), "body": comment.body, "author": comment.author.username if comment.author else None,
+            "app": comment.app or None, "external_id": comment.external_id or None, "public": comment.public, "from_customer": comment.from_customer,
+            "created_at": comment.created.isoformat(), "files": [{"id": str(f.pk), "name": f.name, "size": f.size} for f in comment.files.all()]}
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def comments_api(request, task_id):
+    """The comments on a task, or the conversation of a request."""
+    from .models import Attachment, Comment
+    from .work import COMMENT_LIMIT, spread_word
+    token = authenticate(request, "tasks:write" if request.method == "POST" else "tasks:read")
+    if isinstance(token, JsonResponse):
+        token["Retry-After"] = "60"
+        return token
+    if not token:
+        return error("Unauthorized", 401)
+    task = Task.objects.select_related("project__space").filter(pk=task_id, project__space=token.space).first()
+    if not task:
+        return error("Task not found", 404)
+    if request.method == "GET":
+        after = request.GET.get("after", "0")
+        if not after.isascii() or not after.isdecimal() or len(after) > 18: return error("Invalid cursor")
+        files = models.Prefetch("files", Attachment.objects.defer("data").order_by("pk"))
+        found = list(task.comments.filter(pk__gt=after).select_related("author").prefetch_related(files).order_by("pk")[:101])
+        return JsonResponse({"version": "1", "items": [serialize_comment(c) for c in found[:100]], "next_after": str(found[99].pk) if len(found) > 100 else None})
+    if task.project.read_only:
+        return error(ARCHIVED, 403)
+    if len(request.body) > 262144: return error("Request too large", 413)
+    try:
+        body = json.loads(request.body)
+    except (ValueError, UnicodeDecodeError):
+        return error("Invalid JSON")
+    if not isinstance(body, dict) or set(body) - {"body", "public", "external_id"}:
+        return error("Unsupported fields")
+    text, public, external_id = body.get("body"), body.get("public", False), body.get("external_id", "")
+    if not isinstance(text, str) or not 0 < len(text.strip()) <= COMMENT_LIMIT:
+        return error("Invalid body")
+    if not isinstance(external_id, str) or len(external_id) > 160:
+        return error("Invalid external_id")
+    if not isinstance(public, bool) or (public and not task.project.desk):
+        return error("Only a reply on a request can be public")
+    with transaction.atomic():
+        task = Task.objects.select_for_update(of=("self",)).select_related("project__space").get(pk=task.pk)
+        before = task.comments.filter(app=token.name, external_id=external_id).first() if external_id else None
+        if before:
+            return JsonResponse({"version": "1", "item": serialize_comment(before), "replayed": True})
+        made = Comment.objects.create(task=task, app=token.name, body=text.strip(), public=public, external_id=external_id)
+        if public:
+            task.responded = task.responded or timezone.now()
+            if task.status == "backlog": task.status = "todo"
+            task.save()
+        spread_word(task, None, token.name, made.body)
+    return JsonResponse({"version": "1", "item": serialize_comment(made)}, status=201)
+
 def serialize_project(project):
     return {"id": str(project.pk), "name": project.name, "key": project.key, "kind": project.kind, "pages": project.page_count,
+            "fields": [{"name": f.name, "type": f.kind, "options": f.options} for f in project.custom_fields.all()],
             "tasks": {state: getattr(project, "count_"+state) for state, _ in Task.STATES}}
 
 def counted_projects(space):
     counts = {"count_"+state: models.Count("task", filter=Q(task__status=state), distinct=True) for state, _ in Task.STATES}
-    return Project.objects.filter(space=space).annotate(page_count=models.Count("pages", filter=models.Q(pages__archived__isnull=True), distinct=True), **counts)
+    return Project.objects.filter(space=space).annotate(page_count=models.Count("pages", filter=models.Q(pages__archived__isnull=True), distinct=True), **counts).prefetch_related("custom_fields")
 
 @csrf_exempt
 @require_http_methods(["GET", "POST"])

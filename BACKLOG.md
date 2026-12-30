@@ -13,12 +13,12 @@ Status: ready = actionable; planned = dependency not complete. IDs map to SPRINT
 | KB-202 | P1 | Done | Document editing, attachments and Mermaid | KB-201 |
 | KB-203 | P1 | Done | Revisions, templates, drafts and publishing | KB-202 |
 | KB-204 | P1 | Done | Search and cross-links | KB-203 |
-| AG-301 | P1 | In progress | Types, epics, subtasks, points, links, custom columns, saved filters (done); custom fields | Sprint 2 |
+| AG-301 | P1 | Done | Types, epics, subtasks, points, links, custom columns, saved filters, own fields | Sprint 2 |
 | AG-302 | P1 | Done | Backlog and sprint planning | AG-301 |
 | AG-303 | P1 | Done | Delivery reports | AG-302 |
 | IN-401 | P1 | In progress | Comments, mentions, notifications (done); email and preferences | Sprint 3 |
 | IN-402 | P1 | Planned | REST API and scoped credentials | Sprint 3 |
-| IN-403 | P1 | Planned | SCM, MCP, CLI and webhooks | IN-402 |
+| IN-403 | P1 | Planned | SCM, MCP and CLI (webhooks are done) | IN-402 |
 | IN-404 | P2 | Planned | Concurrent document editing | KB-203 |
 | HD-601 | P1 | Done | Help desk: queues, customer form, private request page, response times | AG-301 |
 | HD-602 | P1 | In progress | Help desk: public help articles, saved replies, files on requests, numbers (done); satisfaction | HD-601 |
@@ -35,7 +35,7 @@ Status: ready = actionable; planned = dependency not complete. IDs map to SPRINT
 - The API reads types, columns, points, keys and parents but can't set them, and has no comments yet.
 - Development server, debug mode and default credentials: local testing only.
 - Django admin is global staff administration, not delegated workspace administration.
-- Browser checks are run by hand with Playwright; they are not in CI yet. No screen reader test has been done.
+- The main workflows are checked in a browser in CI, on desktop and phone sizes. No screen reader test has been done.
 - No password reset: without an email service, the site administrator sets a new password in Administration.
 - Tasks, pages and projects can't be deleted. Pages and projects can be archived; tasks only with their project.
 - Pages are listed by title; there is no hand-made order yet.
@@ -52,7 +52,7 @@ Triage new defects by customer impact, security and reproducibility. Record acce
 ## Paperclip ecosystem integration
 - EC-101 (implemented in branch): tenant-scoped bearer credentials, owner/admin GUI issuance and revocation; versioned task read/create/update API, replay-safe external references, authorization regression tests.
 - EC-102 (P0 before untrusted internet API): per-token rate limiting, request limits, pagination, OpenAPI schema, credential expiry/rotation, audit access and optimistic concurrency.
-- EC-103 (P1): signed outbound webhook events, retry/outbox and delivery inspection; optional pull-based connector for Paperclip/Tickets after confirming their inbound endpoints.
+- EC-103 (done, except a pull connector for Tickets): signed outbound webhook events, retry/outbox and delivery inspection; optional pull-based connector for Paperclip/Tickets after confirming their inbound endpoints.
 - EC-104 (P1): customer-controlled mapping between external organizations and MallardDesk workspaces/projects; integration health and test-connection GUI.
 - EC-105 (P1): production database integration tests, container LAN smoke tests, Vercel preview end-to-end verification, negative access tests and release readiness.
 

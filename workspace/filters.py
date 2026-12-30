@@ -7,6 +7,7 @@ from django.http import HttpResponseForbidden, QueryDict
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.views.decorators.http import require_POST
+from .custom import KEY
 from .models import Membership, SavedFilter
 from .views import projects, writable
 
@@ -15,7 +16,7 @@ MOST=30
 
 def tidy(query):
     """Only what the board understands, always in the same order, so equal filters are equal text."""
-    return urlencode([(k,query[k].strip()) for k in KEYS if query.get(k,"").strip()])
+    return urlencode([(k,query[k].strip()) for k in (*KEYS,*sorted(k for k in query if KEY.fullmatch(k))) if query.get(k,"").strip()])
 
 def mine(user,project): return project.saved_filters.filter(Q(shared=True)|Q(user=user))
 

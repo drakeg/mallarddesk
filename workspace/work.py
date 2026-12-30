@@ -11,7 +11,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
-from . import files
+from . import custom, files
 from .markup import pages_naming_task, render as markdown
 from .models import Attachment, Comment, KnowledgePage, Membership, Notification, Project, Task, TaskEvent, TaskLink, default_targets
 from .views import StatusField, edit, misplaced, people, projects, writable
@@ -31,6 +31,15 @@ def mentioned(text,project):
     names={n.rstrip(".") for n in MENTION.findall(text)}
     return list(people(project).filter(username__in=names)) if names else []
 
+def spread_word(item,actor,who,body):
+    """Tell people about a new comment: those it names, and those who take part."""
+    task=None if isinstance(item,KnowledgePage) else item
+    about=f"{who} commented on {task.label+' '+task.title if task else item.title}"
+    named=mentioned(body,item.project)
+    others=get_user_model().objects.filter(pk__in=item.comments.exclude(author=None).values("author"))
+    notify(named,actor,about.replace("commented on","mentioned you on",1),item)
+    notify((set(others)|({task.assignee,task.reporter} if task else set()))-set(named),actor,about,item)
+
 def log(task,actor,action): TaskEvent.objects.create(task=task,actor=actor,action=action[:200])
 
 def inserts(request,task):
@@ -39,6 +48,11 @@ def inserts(request,task):
     fill=lambda text:re.sub("|".join(map(re.escape,blanks)),lambda m:blanks[m[0]],text)
     return {"replies":[(r.title,fill(r.body)) for r in project.replies.all()],
         "articles":[(p.title,f"{p.title}\n{request.build_absolute_uri(reverse('help_article',args=[project.portal,p.pk]))}") for p in project.pages.filter(public=True,archived__isnull=True).order_by("title").only("pk","title")] if project.portal else []}
+
+def own_widget(field,value):
+    """One of the project's own fields for the side panel, where a change saves itself."""
+    made=custom.form_field(field,now=value)
+    return made.widget.render(field.key,made.prepare_value(custom.to_form(field,value)),{"id":f"own-{field.key}","data-submit":True})
 
 @login_required
 def detail(request,pk,task_id):
@@ -53,6 +67,7 @@ def detail(request,pk,task_id):
     return render(request,"task.html",{"project":project,"task":task,"write":write,"description":markdown(task.description,project),
         "children":children,"children_done":sum(c.status=="done" for c in children),"links":links,"link_kinds":TaskLink.KINDS,
         "comments":[(c,markdown(c.body,project)) for c in task.comments.select_related("author").prefetch_related(kept)],"files":task.files.filter(comment=None).defer("data"),
+        "own_fields":[(f,custom.in_words(f,v),own_widget(f,v)) for f,v in custom.rows(task)],
         "typed":request.session.pop("unsent",{}).get(str(task.pk),"") if write and "unsent" in request.session else "","inserts":inserts(request,task) if write and project.desk else {},"people":people(project) if write else [],
         "parents":project.task_set.filter(type="epic").exclude(pk=task.pk).order_by("title") if task.type not in ("epic","subtask") else [],
         "sprints":project.sprints.exclude(state="closed").order_by("starts"),"linked_pages":linked,"mentions":[p for p in pages_naming_task(task) if p not in linked],
@@ -60,7 +75,7 @@ def detail(request,pk,task_id):
         "track_url":request.build_absolute_uri(reverse("help_track",args=[task.track])) if task.track and write else "",
         "manages":Membership.objects.filter(user=request.user,space=project.space_id,role__in=("owner","admin")).exists()})
 
-class FieldsForm(StatusField,forms.ModelForm):
+class FieldsForm(StatusField,custom.OwnFields,forms.ModelForm):
     """The side panel. Each change sends only its own field."""
     class Meta:
         model=Task
@@ -76,6 +91,7 @@ def fields(request,pk,task_id):
         before={"assignee":task.assignee_id,"priority":task.priority}
         form=FieldsForm(request.POST,instance=task)
         form.offer_columns(project,task)
+        form.add_own(project,task)
         for name in list(form.fields):
             if name not in request.POST: del form.fields[name]
         for name,choices in (("assignee",people(project)),("parent",project.task_set.exclude(pk=task.pk)),("sprint",project.sprints.exclude(state="closed"))):
@@ -89,10 +105,12 @@ def fields(request,pk,task_id):
                 targets=project.targets or default_targets()
                 for name,i in (("respond_due",0),("resolve_due",1)):
                     if getattr(task,name): setattr(task,name,getattr(task,name)+timezone.timedelta(hours=targets[task.priority][i]-targets[before["priority"]][i]))
+            form.keep_own()
             task.save()
+            own={f.key:f for f in form.own}
             if "sprint" in form.changed_data: task.children.update(sprint=task.sprint)
             for name in form.changed_data:
-                value=task.get_status_display() if name=="status" else task.get_priority_display() if name=="priority" else getattr(task,name)
+                value=(custom.in_words(own[name],task.custom.get(name)) or None) if name in own else task.get_status_display() if name=="status" else task.get_priority_display() if name=="priority" else getattr(task,name)
                 log(task,request.user,f"{form.fields[name].label} is now {value.title if name=='parent' and value else 'empty' if value is None else value}")
             if task.assignee_id!=before["assignee"]: notify([task.assignee],request.user,f"{request.user} assigned you {task.label} {task.title}",task)
     return redirect("edit",pk=pk,task_id=task_id)
@@ -133,11 +151,7 @@ def add_comment(request,project,page,task_id,body,uploads):
             if send=="wait": task.waiting=task.waiting or now
             if task.status=="backlog": task.status="todo"
             task.save()
-        about=f"{request.user} commented on {page.title if page else task.label+' '+task.title}"
-        named=mentioned(body,project)
-        others=get_user_model().objects.filter(pk__in=item.comments.exclude(author=None).values("author"))
-        notify(named,request.user,about.replace("commented on","mentioned you on",1),item)
-        notify((set(others)|({task.assignee,task.reporter} if task else set()))-set(named),request.user,about,item)
+        spread_word(item,request.user,str(request.user),body)
     return back
 
 @login_required

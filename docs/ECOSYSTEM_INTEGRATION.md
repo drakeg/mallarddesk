@@ -35,12 +35,50 @@ These tokens renew for 90 days each time they are used. `DELETE /api/v1/connect/
 
 `GET /api/v1/tasks/` also takes `provider`, `external_id` and `updated_since` (ISO 8601 with an offset, inclusive), so an app can ask only for linked tasks that changed.
 
-The MallardDesk app for Paperclip uses these to keep a linked task and ticket open or closed together. MallardDesk makes no outgoing calls.
+The MallardDesk app for Paperclip uses these to keep a linked task and ticket open or closed together. MallardDesk makes no outgoing calls except to webhooks that a workspace has set up.
 
 ## Projects
 `GET /api/v1/projects/` (`tasks:read`) returns up to 100 projects in ID order with the workspace name, task counts by status and the number of documentation pages. It takes `after` and returns `next_after`. `POST /api/v1/projects/` (`projects:write`) takes only `name`. Sending the same name again returns the existing project with `replayed: true`.
 
-Projects also return `key` and `kind` (`work` or `desk`). Tasks also return `key` (such as MD-12), `type`, `points`, `parent_id` and `column` (the name of its board column); these are read-only for now. Projects can name their own columns, but `status` always has one of the same four values, and setting it moves the task to the first column that counts as it. A task created in a help desk project becomes a request.
+Projects also return `key` and `kind` (`work` or `desk`). Each project also lists its own `fields` with a name, type and options. Tasks also return `key` (such as MD-12) and `column` (the name of its board column), which are read-only. Projects can name their own columns, but `status` always has one of the same four values, and setting it moves the task to the first column that counts as it. A task created in a help desk project becomes a request.
+
+## Types, points, parents and own fields
+`POST` and `PATCH` on tasks also take:
+
+- `type`: `epic`, `story`, `task`, `bug` or `subtask`. The default is `task`.
+- `points`: a whole number from 0 to 999, or null.
+- `parent_id`: the ID of a task in the same project, or null. Stories, tasks and bugs go in an epic; a subtask needs a story, task or bug. Moving a subtask takes it to its parent's sprint, and an epic leaves its sprint.
+- `fields`: the project's own fields by name, such as `{"Browser": "Safari", "Paid": true}`. Names ignore case. Numbers and yes-or-no values are JSON numbers and booleans, dates are `2027-01-04`, and null clears a field. Fields you leave out keep their value.
+
+In a help desk project a task is always a request, so type, points and parent are refused. A wrong value returns 400 and changes nothing.
+
+## Comments
+`GET /api/v1/tasks/<id>/comments/` (`tasks:read`) returns up to 100 comments, oldest first, with `after` and `next_after`. `POST` (`tasks:write`) takes `body`, and optionally:
+
+- `external_id`: your own ID for it, up to 160 characters. Sending it again returns the first comment with `replayed: true`.
+- `public`: true sends it to the customer as a reply. Only for requests; without it, a comment is a note for the team.
+
+A comment shows the connection's name as its author. People it names with @, the assignee and others in the conversation are notified. Archived projects refuse comments with 403.
+
+## Webhooks
+MallardDesk can send a signed message as soon as something changes. An app sets up its own with `PUT /api/v1/webhook/` (`tasks:read`) and `{"url": "https://…", "secret": "…"}`, with a secret of 32 to 200 characters that the app chooses. MallardDesk first sends a `ping`; if the address doesn't answer with a 2xx status within three seconds, it returns 422 with the reason and keeps what was there. `GET` shows the state and `DELETE` ends it. Each connection has one, and it ends with the connection. Owners and admins can also add an address by hand under Connected apps; the secret is then shown once.
+
+Each message is a `POST` with `{"version": "1", "workspace_id": "…", "events": [...]}` and up to 50 events:
+
+| Type | Holds |
+|---|---|
+| `task.created`, `task.updated` | `task_id`, `project_id`, `key`, `status`, `references` |
+| `comment.created` | `comment_id`, `task_id` or `page_id`, `project_id`, `public`, `from_customer` |
+| `page.created`, `page.updated` | `page_id`, `project_id`, `version`, `archived` |
+| `ping` | nothing more |
+
+Every event has an `id`, `type` and `at`. A message says what changed, never the words in it: read the rest through the API. An app only hears of what it may read (`tasks:read` or `knowledge:read`), and never of changes it made itself.
+
+**Checking a message.** The `MallardDesk-Signature` header is `t=<unix time>,v1=<hex>`, where the hex is HMAC-SHA256 of `<unix time>.<raw body>` with the secret. Compare in constant time and refuse times more than five minutes off.
+
+**Delivery.** Answer with 2xx quickly and do the work afterwards. A message that fails is kept and tried again after 1, 5, 15 and 60 minutes, then 4 and 12 hours. A retry needs some activity to carry it: the next change, or any API call. After three days without an answer the webhook is turned off and the owners are notified. An event can arrive twice or out of order, so treat it as a hint to read the current state, and keep a slow regular check as a safety net.
+
+**Addresses.** Only `https://` addresses on the public internet are accepted, and redirects aren't followed. A self-hosted installation can allow its own network under Settings.
 
 ## Archived projects
 Archived projects, and every project in an archived workspace, refuse new tasks and pages with 403. Archived projects are left out of the project list, and creating a project with the same name makes a new one. Existing tasks can still be read and updated, so a linked record elsewhere can stay in step.
