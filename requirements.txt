@@ -4,4 +4,4 @@ gunicorn>=27,<28
 whitenoise>=6.9,<7
 markdown-it-py>=4.3,<5
 mdit-py-plugins>=0.8,<1
-linkify-it-py>=2,<3
+linkify-it-py>=3,<4
