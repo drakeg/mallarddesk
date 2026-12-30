@@ -40,6 +40,8 @@ The MallardDesk app for Paperclip uses these to keep a linked task and ticket op
 ## Projects
 `GET /api/v1/projects/` (`tasks:read`) returns up to 100 projects in ID order with the workspace name, task counts by status and the number of documentation pages. It takes `after` and returns `next_after`. `POST /api/v1/projects/` (`projects:write`) takes only `name`. Sending the same name again returns the existing project with `replayed: true`.
 
+Projects also return `key` and `kind` (`work` or `desk`). Tasks also return `key` (such as MD-12), `type`, `points` and `parent_id`; these are read-only for now. A task created in a help desk project becomes a request.
+
 ## Archived projects
 Archived projects, and every project in an archived workspace, refuse new tasks and pages with 403. Archived projects are left out of the project list, and creating a project with the same name makes a new one. Existing tasks can still be read and updated, so a linked record elsewhere can stay in step.
 

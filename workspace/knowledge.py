@@ -16,7 +16,7 @@ from django.utils.text import slugify
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from . import files, starters
-from .models import KnowledgePage, KnowledgeRevision, Project, TaskEvent
+from .models import KnowledgePage, KnowledgeRevision, Membership, Project, TaskEvent
 from .views import projects, writable
 from .ecosystem import ARCHIVED, authenticate, error
 from .markup import pages_naming_page, render as markdown
@@ -121,8 +121,8 @@ def read(request,pk,page_id):
     versions=list(page.revisions.order_by("-version").defer("body"))
     return render(request,"knowledge_page.html",{"project":project,"page":page,"write":write,"change":change,"html":markdown(page.body,project,change,page.title),
         "path":path(page),"menu":menu(project,page.pk),"versions":versions,"latest":versions[0] if versions else None,
-        "linked":page.tasks.order_by("pk"),"files":page.files.defer("data").order_by("name","pk"),"draft":page.drafts.filter(author=request.user).first() if change else None,"backlinks":pages_naming_page(page),
-        "other_tasks":project.task_set.exclude(pages=page).order_by("-pk").only("pk","title") if change else []})
+        "linked":page.tasks.select_related("project").order_by("pk"),"comments":[(c,markdown(c.body,project)) for c in page.comments.select_related("author")],"manages":Membership.objects.filter(user=request.user,space=project.space_id,role__in=("owner","admin")).exists(),"files":page.files.defer("data").order_by("name","pk"),"draft":page.drafts.filter(author=request.user).first() if change else None,"backlinks":pages_naming_page(page),
+        "other_tasks":project.task_set.exclude(pages=page).order_by("-pk").select_related("project") if change else []})
 
 @login_required
 @require_http_methods(["GET","POST"])

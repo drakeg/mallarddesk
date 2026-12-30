@@ -1,4 +1,9 @@
-from django.db import models
+import re
+import secrets
+from datetime import timedelta
+from django.db import models, transaction
+from django.db.models import F, Q
+from django.utils import timezone
 from django.conf import settings
 class Space(models.Model):
     name = models.CharField(max_length=120)
@@ -10,11 +15,37 @@ class Membership(models.Model):
     role = models.CharField(max_length=10,choices=[("owner","Owner"),("admin","Admin"),("member","Member"),("viewer","Viewer")])
     class Meta:
         constraints = [models.UniqueConstraint(fields=["space","user"],name="unique_membership")]
+def default_targets():
+    """Hours to a first reply and to a solution, by priority."""
+    return {"high":[1,8],"normal":[4,24],"low":[8,72]}
 class Project(models.Model):
+    KINDS = [("work","Project management"),("desk","Help desk")]
     space = models.ForeignKey(Space,on_delete=models.CASCADE)
     name = models.CharField(max_length=120)
     archived = models.DateTimeField(null=True,blank=True)
+    kind = models.CharField(max_length=10,choices=KINDS,default="work",db_default="work")
+    # The letters in MD-12, and the last number given out.
+    key = models.CharField(max_length=10,blank=True,default="",db_default="")
+    counter = models.PositiveBigIntegerField(default=0,db_default=0)
+    # The secret part of the public request form's address. Empty while the form is off.
+    portal = models.CharField(max_length=40,blank=True,default="",db_default="")
+    targets = models.JSONField(default=default_targets,null=True)
     def __str__(self): return self.name
+    @property
+    def desk(self): return self.kind=="desk"
+    @property
+    def states(self): return Task.DESK_STATES if self.desk else Task.STATES
+    def free_key(self):
+        words=re.findall(r"[A-Z0-9]+",self.name.upper())
+        base=("".join(w[0] for w in words)[:4] if len(words)>1 else "".join(words)[:4]).lstrip("0123456789")
+        if len(base)<2: base="PRJ"
+        taken=set(Project.objects.filter(space=self.space_id).exclude(pk=self.pk).values_list("key",flat=True))
+        return next(k for k in (base+str(n or "") for n in range(len(taken)+2)) if k not in taken)
+    def save(self,*args,**kwargs):
+        if not self.key:
+            self.key=self.free_key()
+            if kwargs.get("update_fields") is not None: kwargs["update_fields"]=[*kwargs["update_fields"],"key"]
+        super().save(*args,**kwargs)
     @property
     def read_only(self): return bool(self.archived or self.space.archived)
 class Invitation(models.Model):
@@ -27,6 +58,8 @@ class Invitation(models.Model):
     expires_at = models.DateTimeField()
 class Task(models.Model):
     STATES = [("backlog","Backlog"),("todo","To do"),("doing","In progress"),("done","Done")]
+    DESK_STATES = [("backlog","New"),("todo","Open"),("doing","In progress"),("done","Resolved")]
+    TYPES = [("epic","Epic"),("story","Story"),("task","Task"),("bug","Bug"),("subtask","Subtask"),("request","Request")]
     project = models.ForeignKey(Project,on_delete=models.CASCADE)
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True)
@@ -38,6 +71,54 @@ class Task(models.Model):
     sprint = models.ForeignKey("Sprint",on_delete=models.SET_NULL,null=True,blank=True,related_name="tasks")
     position = models.PositiveIntegerField(default=0)
     updated = models.DateTimeField(auto_now=True)
+    number = models.PositiveBigIntegerField(default=0,db_default=0,editable=False)
+    type = models.CharField(max_length=10,choices=TYPES,default="task",db_default="task")
+    # A story's epic, or the work item that a subtask is part of.
+    parent = models.ForeignKey("self",on_delete=models.SET_NULL,null=True,blank=True,related_name="children")
+    points = models.PositiveSmallIntegerField(null=True,blank=True)
+    reporter = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True,blank=True,related_name="reported")
+    created = models.DateTimeField(default=timezone.now,null=True,editable=False)
+    completed = models.DateTimeField(null=True,blank=True,editable=False)
+    # Help desk requests only.
+    customer = models.CharField(max_length=120,blank=True,default="",db_default="")
+    customer_email = models.EmailField(blank=True,default="",db_default="")
+    track = models.CharField(max_length=43,null=True,unique=True,editable=False)
+    waiting = models.DateTimeField(null=True,blank=True,editable=False)
+    respond_due = models.DateTimeField(null=True,editable=False)
+    resolve_due = models.DateTimeField(null=True,editable=False)
+    responded = models.DateTimeField(null=True,editable=False)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["project","number"],condition=Q(number__gt=0),name="unique_task_number")]
+    @property
+    def label(self): return f"{self.project.key}-{self.number}"
+    def get_status_display(self):
+        if self.waiting and self.status!="done": return "Waiting for customer"
+        return dict(self.project.states).get(self.status,self.status)
+    @property
+    def late(self):
+        """Why this request has missed a target, if it has."""
+        now=timezone.now()
+        if self.status=="done": return ""
+        if not self.responded and self.respond_due and self.respond_due<now: return "First reply is late"
+        return "Late" if not self.waiting and self.resolve_due and self.resolve_due<now else ""
+    def save(self,*args,**kwargs):
+        fields=kwargs.get("update_fields")
+        if (self.status=="done")!=bool(self.completed):
+            self.completed=timezone.now() if self.status=="done" else None
+            if fields is not None and "status" in fields: kwargs["update_fields"]=[*fields,"completed"]
+        if self.number or fields is not None: return super().save(*args,**kwargs)
+        with transaction.atomic():
+            project=Project.objects.select_for_update().get(pk=self.project_id)
+            Project.objects.filter(pk=project.pk).update(counter=F("counter")+1)
+            self.number=project.counter+1
+            self.position=self.position or self.number
+            if project.desk:
+                self.type="request"
+                self.track=self.track or secrets.token_urlsafe(32)
+                self.created=self.created or timezone.now()
+                first,solve=(project.targets or default_targets())[self.priority]
+                self.respond_due,self.resolve_due=self.created+timedelta(hours=first),self.created+timedelta(hours=solve)
+            super().save(*args,**kwargs)
 
 class Installation(models.Model):
     initialized = models.BooleanField(default=False)
@@ -117,4 +198,33 @@ class Attachment(models.Model):
     kind = models.CharField(max_length=20,blank=True)
     size = models.PositiveIntegerField()
     data = models.BinaryField()
+    created = models.DateTimeField(auto_now_add=True)
+
+class TaskLink(models.Model):
+    KINDS = [("blocks","blocks"),("relates","relates to"),("duplicates","duplicates")]
+    source = models.ForeignKey(Task,on_delete=models.CASCADE,related_name="links_out")
+    target = models.ForeignKey(Task,on_delete=models.CASCADE,related_name="links_in")
+    kind = models.CharField(max_length=10,choices=KINDS)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["source","target","kind"],name="unique_task_link")]
+
+class Comment(models.Model):
+    """On a work item, a request or a page."""
+    task = models.ForeignKey(Task,on_delete=models.CASCADE,null=True,blank=True,related_name="comments")
+    page = models.ForeignKey(KnowledgePage,on_delete=models.CASCADE,null=True,blank=True,related_name="comments")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True)
+    body = models.TextField()
+    # On a request, a comment is a note for the team unless it was sent to the customer or came from them.
+    public = models.BooleanField(default=False)
+    from_customer = models.BooleanField(default=False)
+    created = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ["created","pk"]
+        constraints = [models.CheckConstraint(condition=Q(task__isnull=False,page__isnull=True)|Q(task__isnull=True,page__isnull=False),name="comment_on_one_thing")]
+
+class Notification(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE,related_name="notifications")
+    text = models.CharField(max_length=300)
+    url = models.CharField(max_length=200)
+    read = models.BooleanField(default=False)
     created = models.DateTimeField(auto_now_add=True)

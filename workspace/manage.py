@@ -8,6 +8,8 @@ from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from django.urls import reverse
+from .desk import TargetsForm
 from .models import Membership
 from .views import ProjectForm, SpaceForm, projects, space_membership
 
@@ -29,7 +31,7 @@ def project_settings(request,pk):
         messages.success(request,"Saved.")
         return redirect("project_settings",pk=pk)
     project.name=name
-    return render(request,"project_settings.html",{"project":project,"form":form})
+    return render(request,"project_settings.html",{"project":project,"form":form,"targets_form":TargetsForm(project=project) if project.desk else None,"portal_url":request.build_absolute_uri(reverse("help",args=[project.portal])) if project.portal else ""})
 
 @login_required
 @require_POST

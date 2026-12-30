@@ -86,6 +86,7 @@ def valid_reference(ref):
 def serialize_task(task):
     return {"id": str(task.pk), "project_id": str(task.project_id), "title": task.title,
             "description": task.description, "status": task.status, "priority": task.priority,
+            "key": task.label, "type": task.type, "points": task.points, "parent_id": str(task.parent_id) if task.parent_id else None,
             "assignee_id": str(task.assignee_id) if task.assignee_id else None,
             "updated_at": task.updated.isoformat(),
             "references": [{"provider": r.provider, "external_id": r.external_id, "url": r.external_url} for r in task.external_references.all()]}
@@ -107,7 +108,7 @@ def tasks_api(request):
             if not 1 <= limit <= 100 or after < 0: raise ValueError()
         except ValueError:
             return error("Invalid pagination")
-        tasks=Task.objects.filter(project__space=token.space,pk__gt=after)
+        tasks=Task.objects.select_related("project").filter(project__space=token.space,pk__gt=after)
         if "status" in request.GET:
             status=request.GET["status"]
             if status not in dict(Task.STATES): return error("Invalid status")
@@ -241,7 +242,7 @@ def task_reference_api(request, task_id, provider):
     return JsonResponse({"version": "1", "item": serialize_task(task)})
 
 def serialize_project(project):
-    return {"id": str(project.pk), "name": project.name, "pages": project.page_count,
+    return {"id": str(project.pk), "name": project.name, "key": project.key, "kind": project.kind, "pages": project.page_count,
             "tasks": {state: getattr(project, "count_"+state) for state, _ in Task.STATES}}
 
 def counted_projects(space):

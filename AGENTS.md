@@ -21,4 +21,4 @@ Preserve the approved Workbench appearance documented in DESIGN.md. Feature deve
 MallardDesk is project management, a help desk and documentation in one app, complete enough to replace separate tools for each. Never name or refer to competing products anywhere: not in the app, documentation, code, commits, branches or pull requests.
 
 ## Ecosystem boundaries
-MallardDesk owns its own workspace data, credentials and project/task API. Follow docs/ECOSYSTEM_INTEGRATION.md. Do not change Paperclip or Tickets repositories as part of MallardDesk development, share databases, or silently synchronize data. Preserve the approved Workbench visual baseline.
+MallardDesk owns its own workspace data, credentials and project/task API. Follow docs/ECOSYSTEM_INTEGRATION.md. MallardDesk has its own help desk; the separate Tickets app stays independent. Do not change Paperclip or Tickets repositories as part of MallardDesk development, share databases, or silently synchronize data. Preserve the approved Workbench visual baseline.

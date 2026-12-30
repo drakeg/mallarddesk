@@ -26,7 +26,15 @@ Goal: teams plan and execute a complete sprint.
 - AG-301: epics/modules, subtasks, dependencies, estimates, custom workflows and fields.
 - AG-302: backlog prioritization, sprint planning, start/complete sprint and carryover.
 - AG-303: saved views, reporting, velocity and burndown from actual task history.
+Increment: item types, keys such as MD-12, epics, subtasks, points, links with circle checks, drag-and-drop backlog, sprint board, carrying work over, comments, mentions and notifications. Next: reports, custom columns, saved views.
 Acceptance: plan backlog, run sprint, close with unfinished work carried over; reports reconcile with persisted events; dependency cycles rejected; all operations tenant scoped.
+
+## Help desk
+Goal: a team answers customers in the same app that holds its projects and documentation.
+- HD-601 (done): help desk projects, queues, a request form without an account, a private page for each request, internal notes, first-reply and solution targets that pause while waiting.
+- HD-602: public help articles, saved replies, files on requests, satisfaction, reports.
+- HD-603: requests by email.
+Acceptance: a customer sends, follows and reopens a request without an account, and never sees internal notes, members or other requests.
 
 ## Sprint 4 — Collaboration and integration
 Goal: teams and authorized automation work together without manual duplication.

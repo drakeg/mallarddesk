@@ -73,3 +73,10 @@ Unreleased: documentation workspace.
 - Drafts: save unfinished changes that only you can see, then publish. If someone published first, you can compare and still publish yours; theirs stays under Versions.
 - Templates: start a page from Meeting notes, Runbook, Decision or Project plan, or from any page marked as a template.
 - Migration 0013 adds two tables and one column. Existing data is not changed.
+- Work items: stories, tasks, bugs, epics and subtasks, each with a key such as MD-12, story points and links (blocks, relates to, duplicates). Each has its own page with fields that save as you change them.
+- Backlog: drag work between sprints and the backlog, add items by typing a title, see points per sprint, and carry unfinished work to the backlog or the next sprint. The board shows the running sprint.
+- Comments on work items and pages, @mentions, and a notification bell.
+- Help desk: a new kind of project with queues, a request form customers use without an account, a private page where they follow and answer, internal notes, and first-reply and solution targets.
+- Type MD-12 anywhere in the workspace to link a work item. `#12` still works inside a project, and existing tasks keep their numbers.
+- Opening a task now shows its page; the full form moved to `/edit/`.
+- Migrations 0014 and 0015 add columns and tables, and give existing projects a key and existing tasks a number.
