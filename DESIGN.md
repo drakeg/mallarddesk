@@ -17,6 +17,9 @@ The palette and typography above stay. Every page has one heading with its main 
 ## Navigation (owner asked for this, December 2026)
 There is no side panel: the owner rejected it, so don't bring one back, in Administration either. One charcoal bar stays at the top, with Overview, a Workspaces menu that holds the projects, Search and an account menu. Menus open over the page and never push it down. A slim breadcrumb row sits below the bar on every page but Overview. On every page and screen size, the heading must be visible without scrolling.
 
+## Work items and requests
+One page serves both: what it is on the left (description, subtasks, conversation, history), details on the right. A field in the side panel saves itself. Types have a colored icon with a name for screen readers. In a request, a note only the team sees is yellow and the customer's words are blue; "Reply to customer" is the only green button. Every drag action has a menu that does the same.
+
 ## Documentation pages
 A page uses the same two columns as a task: the document and its versions on the left; the page tree, linked tasks and "Linked from" on the right, stacked below on phones. The page title is an h2 and headings in the text start at h3. A red dashed link means the page doesn't exist yet.
 

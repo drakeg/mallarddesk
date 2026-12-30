@@ -14,10 +14,10 @@ Goal: a small team can administer its own workspace and manage daily work withou
 Acceptance: owner creates workspace, delegates admin, invites member/viewer; member creates, assigns, filters and moves tasks; reload preserves ordering; viewer cannot mutate; another workspace cannot read or write any resource; browser workflows pass desktop/mobile and keyboard checks. Deployment documentation and clean install verified.
 
 ## Sprint 2 — Knowledge workspace
-Goal: usable Confluence-style documentation in the same account and permission model.
+Goal: complete team documentation in the same account and permission model.
 - KB-201 (done; each project is its own knowledge space): nested page tree, create/move/archive pages, breadcrumbs.
-- KB-202 (partial: Markdown, tables, checklists, code blocks, toolbar and preview): rich text and Markdown, code blocks, tables, attachments and Mermaid; sanitize content.
-- KB-203 (partial: compare and restore): immutable revisions, compare/restore, templates, drafts and publishing.
+- KB-202 (done): rich text and Markdown, code blocks, tables, attachments and Mermaid; sanitize content.
+- KB-203 (done): immutable revisions, compare/restore, templates, drafts and publishing.
 - KB-204 (done): permission-aware search, page/task links, backlinks and related work.
 Acceptance: create nested runbook, link a task, search it, edit and restore an earlier revision; unauthorized users cannot retrieve pages, attachments, revisions or search snippets. Verify export and editor keyboard accessibility.
 
@@ -26,7 +26,15 @@ Goal: teams plan and execute a complete sprint.
 - AG-301: epics/modules, subtasks, dependencies, estimates, custom workflows and fields.
 - AG-302: backlog prioritization, sprint planning, start/complete sprint and carryover.
 - AG-303: saved views, reporting, velocity and burndown from actual task history.
+Increment: item types, keys such as MD-12, epics, subtasks, points, links with circle checks, drag-and-drop backlog, sprint board, carrying work over, comments, mentions and notifications. Next: reports, custom columns, saved views.
 Acceptance: plan backlog, run sprint, close with unfinished work carried over; reports reconcile with persisted events; dependency cycles rejected; all operations tenant scoped.
+
+## Help desk
+Goal: a team answers customers in the same app that holds its projects and documentation.
+- HD-601 (done): help desk projects, queues, a request form without an account, a private page for each request, internal notes, first-reply and solution targets that pause while waiting.
+- HD-602: public help articles, saved replies, files on requests, satisfaction, reports.
+- HD-603: requests by email.
+Acceptance: a customer sends, follows and reopens a request without an account, and never sees internal notes, members or other requests.
 
 ## Sprint 4 — Collaboration and integration
 Goal: teams and authorized automation work together without manual duplication.
@@ -38,7 +46,7 @@ Acceptance: two users collaborate, agent reads/writes only authorized objects, w
 
 ## Sprint 5 — Migration, portability and pilot
 Goal: customer can migrate, deploy, operate and recover independently.
-- OP-501: OpenBoard JSON, Jira and Confluence import with dry run, mapping, error report and idempotency.
+- OP-501: import of projects, work items and pages from JSON, CSV and Markdown files with dry run, mapping, error report and idempotency.
 - OP-502: export, backup/restore, attachment storage adapters, configurable branding and email.
 - OP-503: deployment profiles, supported database matrix, upgrade/rollback, security and accessibility audit.
 - OP-504: demo workspace, pilot onboarding, pricing interviews and operational runbook.
@@ -53,7 +61,7 @@ Acceptance: migrate representative fixture, reconcile counts/links, restore to c
 - Reviewable PR; branch protection respected; no secrets or destructive changes.
 - Unmet criteria remain open, not silently deferred or marked complete.
 
-Sprint 1 implementation increment: task assignments scoped to workspace members, labels, task activity, read-only detail, searchable list, drag/drop ordering and installation diagnostics implemented. Workspace management increment: invitations, roles, archive/rename, filters, keyboard moves, search and account page implemented and checked in a browser on desktop and phone sizes. Remaining: GUI database bootstrap for self-hosting, and browser checks in CI. Sprint 2 increment: Markdown pages, page tree, compare and restore, task and page links, Markdown download, and the same fields in the page API; checked in a browser on desktop and phone sizes. Next: attachments and Mermaid (KB-202), then templates and drafts (KB-203).
+Sprint 1 implementation increment: task assignments scoped to workspace members, labels, task activity, read-only detail, searchable list, drag/drop ordering and installation diagnostics implemented. Workspace management increment: invitations, roles, archive/rename, filters, keyboard moves, search and account page implemented and checked in a browser on desktop and phone sizes. Remaining: GUI database bootstrap for self-hosting, and browser checks in CI. Sprint 2 increment: Markdown pages, page tree, compare and restore, task and page links, Markdown download, and the same fields in the page API; checked in a browser on desktop and phone sizes. Second increment: attachments, Mermaid diagrams, templates and private drafts. Sprint 2 is complete; Sprint 3 is next.
 
 ## Ecosystem integration sprint — Paperclip readiness (in progress)
 Goal: MallardDesk can securely exchange scoped project work with independently operated Paperclip and Tickets installations without assuming shared authentication, databases, tenant IDs, or deployed cross-service contracts. Initial increment adds owner-managed scoped tokens and versioned task endpoints with replay-safe external references. Outstanding: rate limiting, paginated API, audited token management, contract conformance, integration smoke tests and optional event delivery. The approved Workbench visual baseline must remain unchanged. Do not claim Paperclip or Tickets integration is active until end-to-end tests with those services pass.

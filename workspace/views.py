@@ -1,3 +1,4 @@
+import re
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import HttpResponseForbidden, QueryDict
@@ -5,11 +6,43 @@ from django.urls import reverse
 from datetime import timedelta
 from django.views.decorators.http import require_POST
 from django import forms
-from django.forms import modelform_factory
 from django.db.models import Count, Q
 from django.utils import timezone
 from .models import Space, Membership, Project, Task, TaskEvent
-TaskForm = modelform_factory(Task,fields=["title","description","status","priority","due","assignee","labels"],widgets={"due":forms.DateInput(format="%Y-%m-%d",attrs={"type":"date"})})
+DATE = forms.DateInput(format="%Y-%m-%d",attrs={"type":"date"})
+class TaskForm(forms.ModelForm):
+    class Meta:
+        model = Task
+        fields = ["title","type","description","status","priority","assignee","parent","points","due","labels","customer","customer_email"]
+        labels = {"parent":"Part of","customer":"Customer name","customer_email":"Customer email"}
+        widgets = {"due":DATE,"description":forms.Textarea(attrs={"rows":10})}
+    def __init__(self,*args,project,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.fields["assignee"].queryset = people(project)
+        self.fields["status"].choices = project.states
+        for name in (("type","parent","points") if project.desk else ("customer","customer_email")): del self.fields[name]
+        if not project.desk:
+            self.fields["type"].required = False
+            self.fields["type"].choices = Task.TYPES[:-1]
+            self.fields["parent"].queryset = project.task_set.filter(type__in=("epic","story","task","bug")).exclude(pk=self.instance.pk).select_related("project").order_by("type","number")
+            self.fields["parent"].label_from_instance = lambda t: f"{t.label} {t.title}"
+    def clean_type(self): return self.cleaned_data["type"] or self.instance.type
+    def clean(self):
+        data = super().clean()
+        if "parent" in self.fields and "type" in data:
+            problem = misplaced(self.instance,data["type"],data.get("parent"))
+            if problem: self.add_error("parent",problem)
+        return data
+def people(project):
+    return get_user_model().objects.filter(membership__space=project.space_id,is_active=True).order_by("username")
+def misplaced(task,kind,parent):
+    """Epics hold stories, tasks and bugs, and those hold subtasks. Says what is wrong, if anything."""
+    if kind=="epic" and parent: return "An epic can't be part of something else."
+    if kind=="subtask" and (not parent or parent.type in ("epic","subtask")): return "Choose the story, task or bug that this subtask is part of."
+    if kind not in ("epic","subtask") and parent and parent.type!="epic": return "This can only be part of an epic. Make it a subtask to put it here."
+    children = set(task.children.values_list("type",flat=True)) if task.pk else set()
+    if children and (kind=="subtask" or ("subtask" in children)==(kind=="epic")): return "Move what is inside this item out first."
+    return ""
 def projects(user):
     return Project.objects.filter(space__membership__user=user)
 def active(items,prefix=""):
@@ -24,11 +57,19 @@ def home(request):
     return render(request,"home.html",{"archived_spaces":mine.filter(archived__isnull=False),"projects":active(projects(request.user)).select_related("space").order_by("space__name","name").annotate(total=Count("task"),done=Count("task",filter=Q(task__status="done"))),"spaces":mine.filter(archived__isnull=True),"recent":items.select_related("project").order_by("-updated")[:8],"open_count":items.exclude(status="done").count(),"due_count":items.exclude(status="done").filter(due__lte=timezone.localdate()).count()})
 @login_required
 def board(request,pk):
-    project=get_object_or_404(projects(request.user),pk=pk)
-    everything=project.task_set.select_related("assignee").prefetch_related("external_references").order_by("position","pk")
+    project=get_object_or_404(projects(request.user).select_related("space"),pk=pk)
+    if project.desk and "view" not in request.GET:
+        from .desk import queue
+        return queue(request,project)
+    everything=project.task_set.select_related("assignee","parent").prefetch_related("external_references").order_by("position","pk")
     labels=sorted({label for text in project.task_set.exclude(labels="").values_list("labels",flat=True) for label in split_labels(text)},key=str.lower)
-    chosen={key:request.GET.get(key,"").strip() for key in ("q","assignee","priority","label","due")}
+    chosen={key:request.GET.get(key,"").strip() for key in ("q","type","epic","assignee","priority","label","due")}
     items=everything
+    sprint=project.sprints.filter(state="active").first()
+    in_sprint=bool(sprint) and request.GET.get("scope")!="all" and request.GET.get("view")!="list"
+    if in_sprint: items=items.filter(sprint=sprint)
+    if chosen["type"] in dict(Task.TYPES): items=items.filter(type=chosen["type"])
+    if chosen["epic"].isdecimal() and len(chosen["epic"])<19: items=items.filter(Q(parent=chosen["epic"])|Q(parent__parent=chosen["epic"]))
     if chosen["q"]: items=items.filter(Q(title__icontains=chosen["q"])|Q(description__icontains=chosen["q"])|Q(labels__icontains=chosen["q"]))
     if chosen["assignee"]=="me": items=items.filter(assignee=request.user)
     elif chosen["assignee"]=="none": items=items.filter(assignee__isnull=True)
@@ -39,11 +80,10 @@ def board(request,pk):
     items=list(items)
     # Labels are comma-separated text, so a whole-label match is made here.
     if chosen["label"]: items=[t for t in items if chosen["label"].lower() in [l.lower() for l in split_labels(t.labels)]]
-    people=get_user_model().objects.filter(membership__space=project.space,is_active=True).exclude(pk=request.user.pk).order_by("username")
     kept=request.GET.copy()
     kept.pop("view",None)
-    return render(request,"board.html",{"project":project,"columns":[(key,label,[t for t in items if t.status==key]) for key,label in Task.STATES],"write":writable(request.user,project),"items":items,
-        "chosen":chosen,"filtered":any(chosen.values()),"filters_open":any(v for k,v in chosen.items() if k!="q"),"labels":labels,"people":people,"priorities":[("high","High"),("normal","Normal"),("low","Low")],
+    return render(request,"board.html",{"project":project,"columns":[(key,label,[t for t in items if t.status==key and t.type!="epic"]) for key,label in project.states],"sprint":sprint,"in_sprint":in_sprint,"types":Task.TYPES[:-1],"epics":project.task_set.filter(type="epic").order_by("title"),"write":writable(request.user,project),"items":items,
+        "chosen":chosen,"filtered":any(chosen.values()),"filters_open":any(v for k,v in chosen.items() if k!="q"),"labels":labels,"people":people(project).exclude(pk=request.user.pk),"priorities":[("high","High"),("normal","Normal"),("low","Low")],
         "kept":kept.urlencode(),"query_string":request.GET.urlencode(),"list_view":request.GET.get("view")=="list"})
 def split_labels(text):
     return [label.strip() for label in text.split(",") if label.strip()]
@@ -59,19 +99,33 @@ def task_context(project,task,write):
     return context
 @login_required
 def edit(request,pk,task_id=None):
-    project=get_object_or_404(projects(request.user),pk=pk)
-    if not writable(request.user,project):
-        if task_id and request.method=="GET": return render(request,"task_read.html",task_context(project,get_object_or_404(project.task_set,pk=task_id),False))
-        return HttpResponseForbidden()
-    task=get_object_or_404(project.task_set,pk=task_id) if task_id else Task(project=project)
-    form=TaskForm(request.POST or None,instance=task)
-    form.fields["assignee"].queryset=get_user_model().objects.filter(membership__space=project.space,is_active=True)
+    project=get_object_or_404(projects(request.user).select_related("space"),pk=pk)
+    if not writable(request.user,project): return HttpResponseForbidden()
+    task=get_object_or_404(project.task_set,pk=task_id) if task_id else Task(project=project,reporter=request.user)
+    first={} if task_id else {k:request.GET[k] for k in ("type","parent","status") if k in request.GET}
+    before=task.assignee_id
+    form=TaskForm(request.POST or None,instance=task,project=project,initial=first)
     if request.method=="POST" and form.is_valid():
+        from .work import notify
         with transaction.atomic():
             saved=form.save()
-            TaskEvent.objects.create(task=saved,actor=request.user,action="Updated task" if task_id else "Created task")
-        return redirect("board",pk=pk)
-    return render(request,"edit.html",{"form":form,**task_context(project,task,True)})
+            changed=[str(form.fields[name].label).lower() for name in form.changed_data]
+            if changed or not task_id: TaskEvent.objects.create(task=saved,actor=request.user,action=("Changed "+", ".join(changed))[:200] if task_id else "Created")
+            if saved.assignee_id!=before: notify([saved.assignee],request.user,f"{request.user} assigned you {saved.label} {saved.title}",saved)
+        return redirect("edit",pk=pk,task_id=saved.pk)
+    return render(request,"edit.html",{"form":form,"project":project,"task":task})
+def rank(project,task,before="",after=None):
+    """Put a task in front of another one, or behind one. The project has a single order for every view."""
+    order=[t for t in project.task_set.order_by("position","pk").only("pk","position") if t.pk!=task.pk]
+    spot=next((i for i,t in enumerate(order) if str(t.pk)==before),None) if before else next((i+1 for i,t in enumerate(order) if after and t.pk==after.pk),None)
+    if spot is None: return
+    order.insert(spot,task)
+    changed=[]
+    for i,item in enumerate(order,1):
+        if item.position!=i:
+            item.position=i
+            changed.append(item)
+    Task.objects.bulk_update(changed,["position"])
 @login_required
 @require_POST
 def move(request,pk,task_id):
@@ -82,17 +136,13 @@ def move(request,pk,task_id):
     if status not in dict(Task.STATES): return HttpResponseForbidden()
     with transaction.atomic():
         Project.objects.select_for_update().get(pk=project.pk)
-        siblings=list(project.task_set.filter(status=status).exclude(pk=task.pk).order_by("position","pk"))
-        before=request.POST.get("before","")
-        index=next((i for i,t in enumerate(siblings) if str(t.pk)==before),len(siblings))
-        siblings.insert(index,task)
+        if request.POST.get("before"): rank(project,task,request.POST["before"])
+        elif "before" in request.POST: rank(project,task,after=project.task_set.filter(status=status).exclude(pk=task.pk).order_by("position","pk").last())
         previous=task.get_status_display()
         moved=task.status!=status
         if moved:
             task.status=status
             task.save(update_fields=["status","updated"])
-        for i,item in enumerate(siblings): item.position=i
-        Task.objects.bulk_update(siblings,["position"])
         # Changing the order alone is not a change to the task.
         if moved: TaskEvent.objects.create(task=task,actor=request.user,action=f"Moved from {previous} to {task.get_status_display()}")
     # Back to the same view and filters. Only the query is taken, so this can't lead to another site.
@@ -109,9 +159,20 @@ class SpaceForm(forms.ModelForm):
         fields = ["name"]
 
 class ProjectForm(forms.ModelForm):
+    key = forms.CharField(max_length=10,required=False,help_text="The letters in front of numbers, as in MD-12. Leave it empty to have one made from the name.")
     class Meta:
         model = Project
-        fields = ["name"]
+        fields = ["name","key"]
+    def clean_key(self):
+        key = self.cleaned_data["key"].strip().upper() or self.instance.key
+        if key and not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}",key): raise forms.ValidationError("Use 2 to 10 letters and digits, starting with a letter.")
+        if key and Project.objects.filter(space=self.instance.space_id,key=key).exclude(pk=self.instance.pk).exists(): raise forms.ValidationError("Another project in this workspace uses that key.")
+        return key
+class NewProjectForm(ProjectForm):
+    kind = forms.ChoiceField(label="What is it for?",choices=Project.KINDS,required=False,widget=forms.RadioSelect,initial="work")
+    class Meta(ProjectForm.Meta):
+        fields = ["name","kind","key"]
+    def clean_kind(self): return self.cleaned_data["kind"] or "work"
 
 class MemberForm(forms.Form):
     username = forms.CharField(max_length=150)
@@ -146,7 +207,7 @@ def space_detail(request,pk):
 def project_create(request,pk):
     membership = space_membership(request,pk)
     if membership.role not in ("owner","admin") or membership.space.archived: return HttpResponseForbidden()
-    form = ProjectForm(request.POST or None)
+    form = NewProjectForm(request.POST or None,instance=Project(space=membership.space))
     if request.method == "POST" and form.is_valid():
         project = form.save(commit=False)
         project.space = membership.space

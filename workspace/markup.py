@@ -7,11 +7,12 @@ from django.urls import reverse
 from django.utils.html import escape, format_html
 from django.utils.safestring import mark_safe
 from markdown_it import MarkdownIt
+from markdown_it.renderer import RendererHTML
 from markdown_it.token import Token
 from mdit_py_plugins.tasklists import tasklists_plugin
 from .models import KnowledgePage, KnowledgeRevision, Task
 
-TASK=re.compile(r"(?<![\w#/&])#([1-9]\d{0,17})(?!\w)")
+TASK=re.compile(r"(?<![\w#/&-])(#[1-9]\d{0,17}|[A-Z][A-Z0-9]{1,9}-[1-9]\d{0,17})(?![\w-])")
 PAGE_LIMIT=200
 
 def page_rule(state,silent):
@@ -25,7 +26,7 @@ def page_rule(state,silent):
     return True
 
 def task_rule(state):
-    """#12 links to a task in the same project, except in code and in links."""
+    """#12 links to a task in the same project and MD-12 to one in the workspace, except in code and in links."""
     for block in state.tokens:
         if block.type!="inline": continue
         found,inside=[],0
@@ -47,10 +48,9 @@ def render_page(self,tokens,index,options,env):
     return escape(title)
 
 def render_task(self,tokens,index,options,env):
-    number=tokens[index].content
-    refs=env["refs"]
-    title=refs.tasks.get(int(number))
-    return "#"+number if title is None else format_html('<a href="{}" title="{}">#{}</a>',reverse("edit",args=[refs.project.pk,number]),title,number)
+    name=tokens[index].content
+    task=env["refs"].tasks.get(name)
+    return name if not task else format_html('<a href="{}" title="{}">{}</a>',reverse("edit",args=[task.project_id,task.pk]),task.title,name)
 
 def render_link(self,tokens,index,options,env):
     if not tokens[index].attrGet("href").startswith(("/","#")): tokens[index].attrSet("rel","nofollow noopener")
@@ -68,7 +68,12 @@ def build():
     # A wide table scrolls by itself, also from the keyboard.
     md.add_render_rule("table_open",lambda self,*a:'<div class="scroll" tabindex="0" role="region" aria-label="Table"><table>')
     md.add_render_rule("table_close",lambda self,*a:"</table></div>")
+    md.add_render_rule("fence",render_fence)
     return md
+def render_fence(self,tokens,index,options,env):
+    html=RendererHTML.fence(self,tokens,index,options,env)
+    # The browser draws it. Without scripts, the text of the diagram stays readable.
+    return f'<div class="diagram">{html}</div>' if tokens[index].info.strip().lower()=="mermaid" else html
 MD=build()
 
 @dataclass
@@ -84,7 +89,7 @@ def named(tokens):
     for block in tokens:
         for token in block.children or ():
             if token.type=="page_ref": titles.add(token.content.lower())
-            elif token.type=="task_ref": numbers.add(int(token.content))
+            elif token.type=="task_ref": numbers.add(token.content)
     return titles,numbers
 
 def find_pages(project,titles):
@@ -101,6 +106,21 @@ def find_pages(project,titles):
         for pk,title in KnowledgeRevision.objects.filter(match,page__project=project).order_by("pk").values_list("page_id","title"): found.setdefault(title.lower(),pk)
     return found
 
+def find_tasks(project,names):
+    """The tasks that names such as #12 and MD-12 stand for."""
+    match=Q()
+    for name in names:
+        if name[0]=="#": match|=Q(project=project,number=name[1:])
+        else:
+            key,_,number=name.rpartition("-")
+            match|=Q(project__space=project.space_id,project__key=key,number=number)
+    found={}
+    if match:
+        for task in Task.objects.filter(match).select_related("project"):
+            found[task.label]=task
+            if task.project_id==project.pk: found[f"#{task.number}"]=task
+    return found
+
 def render(text,project,write=False,title=None):
     tokens=MD.parse(text)
     # Many documents repeat their title as the first heading.
@@ -109,13 +129,14 @@ def render(text,project,write=False,title=None):
         # The page already has an h1 and an h2.
         if token.type in ("heading_open","heading_close"): token.tag=f"h{min(int(token.tag[1])+2,6)}"
     titles,numbers=named(tokens)
-    refs=Refs(project,write,find_pages(project,titles),dict(Task.objects.filter(project=project,pk__in=numbers).values_list("pk","title")) if numbers else {})
+    refs=Refs(project,write,find_pages(project,titles),find_tasks(project,numbers))
     return mark_safe(MD.renderer.render(tokens,MD.options,{"refs":refs}))
 
 def pages_naming_task(task):
-    """Pages in use that mention #number."""
-    pages=KnowledgePage.objects.filter(project_id=task.project_id,archived__isnull=True,body__contains=f"#{task.pk}")
-    return [p for p in pages.order_by("title","pk") if task.pk in named(MD.parse(p.body))[1]]
+    """Pages in use that mention #12 in this project, or MD-12 in the workspace."""
+    pages=KnowledgePage.objects.filter(Q(project=task.project_id,body__contains=f"#{task.number}")|Q(project__space=task.project.space_id,body__contains=task.label),archived__isnull=True)
+    names=lambda p:{task.label,f"#{task.number}"} if p.project_id==task.project_id else {task.label}
+    return [p for p in pages.order_by("title","pk") if names(p)&named(MD.parse(p.body))[1]]
 
 def pages_naming_page(page):
     """Pages in use that link here with [[title]], by this title or an earlier one."""

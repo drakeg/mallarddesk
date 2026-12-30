@@ -20,12 +20,14 @@ def find(user,query):
     tasks=active(Task.objects.filter(project__space__membership__user=user),"project__").select_related("project")
     number=query.removeprefix("#")
     match=Q(title__icontains=query)|Q(description__icontains=query)|Q(labels__icontains=query)|Q(external_references__external_id__iexact=query)
-    if number.isdecimal() and len(number)<19: match|=Q(pk=number)
+    if number.isdecimal() and len(number)<19: match|=Q(number=number)
+    key,dash,number=query.upper().rpartition("-")
+    if dash and number.isdecimal() and len(number)<19: match|=Q(project__key=key,number=number)
     pages=active(KnowledgePage.objects.filter(project__space__membership__user=user,archived__isnull=True),"project__").select_related("project")
     return (
         [{"kind":"Workspace","title":s.name,"detail":"","url":reverse("space",args=[s.pk])} for s in spaces]
         +[{"kind":"Project","title":p.name,"detail":p.space.name,"url":reverse("board",args=[p.pk])} for p in mine.filter(name__icontains=query).order_by("name")[:LIMIT]]
-        +[{"kind":"Task","title":t.title,"detail":f"#{t.pk} · {t.project.name} · {t.get_status_display()}","url":reverse("edit",args=[t.project_id,t.pk])} for t in titles_first(tasks.filter(match).distinct(),query).order_by("rank","-updated")[:LIMIT]]
+        +[{"kind":"Request" if t.project.desk else "Task","title":t.title,"detail":f"{t.label} · {t.project.name} · {t.get_status_display()}","url":reverse("edit",args=[t.project_id,t.pk])} for t in titles_first(tasks.filter(match).distinct(),query).order_by("rank","-updated")[:LIMIT]]
         +[{"kind":"Page","title":k.title,"detail":k.project.name,"url":reverse("knowledge_page",args=[k.project_id,k.pk])} for k in titles_first(pages.filter(Q(title__icontains=query)|Q(body__icontains=query)),query).order_by("rank","-updated")[:LIMIT]])
 
 @login_required

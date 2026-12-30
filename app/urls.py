@@ -2,8 +2,9 @@ from django.contrib import admin
 from django.contrib.auth import views as auth
 from django.urls import path
 from workspace import views
+from workspace import desk, work
 admin.site.enable_nav_sidebar=False
-urlpatterns=[path("admin/",admin.site.urls),path("login/",auth.LoginView.as_view(template_name="login.html",redirect_authenticated_user=True)),path("logout/",auth.LogoutView.as_view()),path("",views.home,name="home"),path("projects/<int:pk>/",views.board,name="board"),path("projects/<int:pk>/new/",views.edit,name="new"),path("projects/<int:pk>/tasks/<int:task_id>/",views.edit,name="edit"),path("projects/<int:pk>/tasks/<int:task_id>/move/",views.move,name="move")]
+urlpatterns=[path("admin/",admin.site.urls),path("login/",auth.LoginView.as_view(template_name="login.html",redirect_authenticated_user=True)),path("logout/",auth.LogoutView.as_view()),path("",views.home,name="home"),path("projects/<int:pk>/",views.board,name="board"),path("projects/<int:pk>/new/",views.edit,name="new"),path("projects/<int:pk>/tasks/<int:task_id>/",work.detail,name="edit"),path("projects/<int:pk>/tasks/<int:task_id>/move/",views.move,name="move")]
 
 urlpatterns += [path("spaces/new/",views.space_create,name="space_create"),path("spaces/<int:pk>/",views.space_detail,name="space"),path("spaces/<int:pk>/projects/new/",views.project_create,name="project_create"),path("spaces/<int:pk>/members/add/",views.member_add,name="member_add"),path("spaces/<int:pk>/members/<int:member_id>/remove/",views.member_remove,name="member_remove")]
 urlpatterns += [path("health/",views.health,name="health")]
@@ -19,7 +20,9 @@ from workspace import integration_admin
 urlpatterns += [path("spaces/<int:space_id>/integrations/",integration_admin.credentials,name="integration_credentials"), path("spaces/<int:space_id>/integrations/<int:token_id>/revoke/",integration_admin.revoke,name="integration_revoke")]
 
 from workspace import knowledge
-urlpatterns += [path("projects/<int:pk>/knowledge/",knowledge.index,name="knowledge_index"),path("projects/<int:pk>/knowledge/new/",knowledge.edit,name="knowledge_new"),path("projects/<int:pk>/knowledge/preview/",knowledge.preview,name="knowledge_preview"),path("projects/<int:pk>/knowledge/links/",knowledge.link,name="knowledge_link")]
+urlpatterns += [path("projects/<int:pk>/knowledge/",knowledge.index,name="knowledge_index"),path("projects/<int:pk>/knowledge/new/",knowledge.edit,name="knowledge_new"),path("projects/<int:pk>/knowledge/preview/",knowledge.preview,name="knowledge_preview"),path("projects/<int:pk>/knowledge/links/",knowledge.link,name="knowledge_link"),path("projects/<int:pk>/knowledge/drafts/<int:draft_id>/discard/",knowledge.discard,name="knowledge_discard"),path("projects/<int:pk>/knowledge/<int:page_id>/template/",knowledge.template,name="knowledge_template")]
+from workspace import files
+urlpatterns += [path("projects/<int:pk>/knowledge/files/",files.add,name="knowledge_files"),path("projects/<int:pk>/knowledge/files/<int:file_id>/",files.show,name="knowledge_file"),path("projects/<int:pk>/knowledge/files/<int:file_id>/delete/",files.remove,name="knowledge_file_delete")]
 urlpatterns += [path("projects/<int:pk>/knowledge/<int:page_id>/",knowledge.read,name="knowledge_page"),path("projects/<int:pk>/knowledge/<int:page_id>/edit/",knowledge.edit,name="knowledge_edit"),path("projects/<int:pk>/knowledge/<int:page_id>/archive/",knowledge.archive,name="knowledge_archive"),path("projects/<int:pk>/knowledge/<int:page_id>/versions/<int:version>/",knowledge.version,name="knowledge_version")]
 urlpatterns += [path("api/v1/projects/<int:pk>/pages/",knowledge.api),path("api/v1/projects/<int:pk>/pages/<int:page_id>/",knowledge.api)]
 
@@ -33,3 +36,8 @@ from workspace import manage, search, team
 urlpatterns += [path("spaces/<int:pk>/invite/",team.invite,name="invite"),path("spaces/<int:pk>/invite/<int:invitation_id>/cancel/",team.invite_cancel,name="invite_cancel"),path("spaces/<int:pk>/members/<int:member_id>/role/",team.member_role,name="member_role"),path("join/<str:token>/",team.join,name="join")]
 urlpatterns += [path("projects/<int:pk>/settings/",manage.project_settings,name="project_settings"),path("projects/<int:pk>/archive/",manage.project_archive,name="project_archive"),path("spaces/<int:pk>/settings/",manage.space_settings,name="space_settings"),path("spaces/<int:pk>/archive/",manage.space_archive,name="space_archive")]
 urlpatterns += [path("account/",manage.account,name="account"),path("search/",search.search,name="search")]
+
+urlpatterns += [path("projects/<int:pk>/tasks/<int:task_id>/edit/",views.edit,name="task_form"),path("projects/<int:pk>/tasks/<int:task_id>/fields/",work.fields,name="task_fields"),path("projects/<int:pk>/tasks/<int:task_id>/links/",work.link,name="task_link")]
+urlpatterns += [path("projects/<int:pk>/quick/",work.quick,name="quick"),path("projects/<int:pk>/comments/",work.comment,name="comment"),path("projects/<int:pk>/comments/<int:comment_id>/delete/",work.comment_delete,name="comment_delete"),path("projects/<int:pk>/help-desk/",desk.settings,name="desk_settings")]
+urlpatterns += [path("notifications/",work.notifications,name="notifications"),path("notifications/<int:item_id>/",work.notification,name="notification")]
+urlpatterns += [path("help/<str:code>/",desk.portal,name="help"),path("help/request/<str:code>/",desk.track,name="help_track")]
