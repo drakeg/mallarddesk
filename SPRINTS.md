@@ -16,8 +16,8 @@ Acceptance: owner creates workspace, delegates admin, invites member/viewer; mem
 ## Sprint 2 — Knowledge workspace
 Goal: usable Confluence-style documentation in the same account and permission model.
 - KB-201 (done; each project is its own knowledge space): nested page tree, create/move/archive pages, breadcrumbs.
-- KB-202 (partial: Markdown, tables, checklists, code blocks, toolbar and preview): rich text and Markdown, code blocks, tables, attachments and Mermaid; sanitize content.
-- KB-203 (partial: compare and restore): immutable revisions, compare/restore, templates, drafts and publishing.
+- KB-202 (done): rich text and Markdown, code blocks, tables, attachments and Mermaid; sanitize content.
+- KB-203 (done): immutable revisions, compare/restore, templates, drafts and publishing.
 - KB-204 (done): permission-aware search, page/task links, backlinks and related work.
 Acceptance: create nested runbook, link a task, search it, edit and restore an earlier revision; unauthorized users cannot retrieve pages, attachments, revisions or search snippets. Verify export and editor keyboard accessibility.
 
@@ -53,7 +53,7 @@ Acceptance: migrate representative fixture, reconcile counts/links, restore to c
 - Reviewable PR; branch protection respected; no secrets or destructive changes.
 - Unmet criteria remain open, not silently deferred or marked complete.
 
-Sprint 1 implementation increment: task assignments scoped to workspace members, labels, task activity, read-only detail, searchable list, drag/drop ordering and installation diagnostics implemented. Workspace management increment: invitations, roles, archive/rename, filters, keyboard moves, search and account page implemented and checked in a browser on desktop and phone sizes. Remaining: GUI database bootstrap for self-hosting, and browser checks in CI. Sprint 2 increment: Markdown pages, page tree, compare and restore, task and page links, Markdown download, and the same fields in the page API; checked in a browser on desktop and phone sizes. Next: attachments and Mermaid (KB-202), then templates and drafts (KB-203).
+Sprint 1 implementation increment: task assignments scoped to workspace members, labels, task activity, read-only detail, searchable list, drag/drop ordering and installation diagnostics implemented. Workspace management increment: invitations, roles, archive/rename, filters, keyboard moves, search and account page implemented and checked in a browser on desktop and phone sizes. Remaining: GUI database bootstrap for self-hosting, and browser checks in CI. Sprint 2 increment: Markdown pages, page tree, compare and restore, task and page links, Markdown download, and the same fields in the page API; checked in a browser on desktop and phone sizes. Second increment: attachments, Mermaid diagrams, templates and private drafts. Sprint 2 is complete; Sprint 3 is next.
 
 ## Ecosystem integration sprint — Paperclip readiness (in progress)
 Goal: MallardDesk can securely exchange scoped project work with independently operated Paperclip and Tickets installations without assuming shared authentication, databases, tenant IDs, or deployed cross-service contracts. Initial increment adds owner-managed scoped tokens and versioned task endpoints with replay-safe external references. Outstanding: rate limiting, paginated API, audited token management, contract conformance, integration smoke tests and optional event delivery. The approved Workbench visual baseline must remain unchanged. Do not claim Paperclip or Tickets integration is active until end-to-end tests with those services pass.

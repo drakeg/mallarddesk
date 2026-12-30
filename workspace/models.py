@@ -70,6 +70,7 @@ class KnowledgePage(models.Model):
     # Archiving a page takes the pages under it along, all with the same time.
     archived = models.DateTimeField(null=True,blank=True)
     tasks = models.ManyToManyField(Task,blank=True,related_name="pages")
+    template = models.BooleanField(default=False,db_default=False)
 
 class KnowledgeRevision(models.Model):
     page = models.ForeignKey(KnowledgePage,on_delete=models.CASCADE,related_name="revisions")
@@ -92,3 +93,28 @@ class Sprint(models.Model):
     state = models.CharField(max_length=10,choices=[("planned","Planned"),("active","Active"),("closed","Closed")],default="planned")
     class Meta:
         constraints = [models.CheckConstraint(condition=models.Q(ends__gte=models.F("starts")),name="sprint_valid_dates")]
+
+class KnowledgeDraft(models.Model):
+    """Unpublished words that only their author sees. Each person has at most one per page."""
+    project = models.ForeignKey(Project,on_delete=models.CASCADE,related_name="drafts")
+    page = models.ForeignKey(KnowledgePage,on_delete=models.CASCADE,null=True,blank=True,related_name="drafts")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE)
+    title = models.CharField(max_length=200)
+    body = models.TextField(blank=True)
+    parent = models.ForeignKey(KnowledgePage,on_delete=models.SET_NULL,null=True,blank=True,related_name="+")
+    # The version of the page that the draft was written against.
+    version = models.PositiveIntegerField(default=1)
+    updated = models.DateTimeField(auto_now=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["page","author"],name="one_draft_each")]
+
+class Attachment(models.Model):
+    project = models.ForeignKey(Project,on_delete=models.CASCADE,related_name="files")
+    # Empty while the page it was added to has not been published.
+    page = models.ForeignKey(KnowledgePage,on_delete=models.CASCADE,null=True,blank=True,related_name="files")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True)
+    name = models.CharField(max_length=150)
+    kind = models.CharField(max_length=20,blank=True)
+    size = models.PositiveIntegerField()
+    data = models.BinaryField()
+    created = models.DateTimeField(auto_now_add=True)

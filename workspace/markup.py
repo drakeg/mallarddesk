@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils.html import escape, format_html
 from django.utils.safestring import mark_safe
 from markdown_it import MarkdownIt
+from markdown_it.renderer import RendererHTML
 from markdown_it.token import Token
 from mdit_py_plugins.tasklists import tasklists_plugin
 from .models import KnowledgePage, KnowledgeRevision, Task
@@ -68,7 +69,12 @@ def build():
     # A wide table scrolls by itself, also from the keyboard.
     md.add_render_rule("table_open",lambda self,*a:'<div class="scroll" tabindex="0" role="region" aria-label="Table"><table>')
     md.add_render_rule("table_close",lambda self,*a:"</table></div>")
+    md.add_render_rule("fence",render_fence)
     return md
+def render_fence(self,tokens,index,options,env):
+    html=RendererHTML.fence(self,tokens,index,options,env)
+    # The browser draws it. Without scripts, the text of the diagram stays readable.
+    return f'<div class="diagram">{html}</div>' if tokens[index].info.strip().lower()=="mermaid" else html
 MD=build()
 
 @dataclass

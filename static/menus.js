@@ -7,6 +7,7 @@
     const menu = event.key === "Escape" && menus.find(item => item.open);
     if (menu) { menu.open = false; menu.querySelector("summary").focus(); }
   });
+  document.addEventListener("submit", event => { if (event.target.dataset.confirm && !confirm(event.target.dataset.confirm)) event.preventDefault(); });
   // Coming back to a page must not find a menu still open.
   window.addEventListener("pageshow", () => close());
 })();

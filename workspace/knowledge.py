@@ -15,6 +15,7 @@ from django.utils.safestring import mark_safe
 from django.utils.text import slugify
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
+from . import files, starters
 from .models import KnowledgePage, KnowledgeRevision, Project, TaskEvent
 from .views import projects, writable
 from .ecosystem import ARCHIVED, authenticate, error
@@ -103,7 +104,7 @@ def index(request,pk):
     project=get_object_or_404(projects(request.user),pk=pk)
     q=request.GET.get("q","").strip()
     rows=[(p,0,p.parent) for p in project.pages.filter(Q(title__icontains=q)|Q(body__icontains=q),archived__isnull=True).select_related("parent").order_by("title","pk")] if q else tree(project)
-    return render(request,"knowledge_list.html",{"project":project,"rows":rows,"write":writable(request.user,project),"query":q,"archived_pages":project.pages.filter(archived__isnull=False).order_by("title","pk").defer("body")})
+    return render(request,"knowledge_list.html",{"project":project,"rows":rows,"write":writable(request.user,project),"query":q,"drafts":project.drafts.filter(author=request.user,page__archived__isnull=True).select_related("page").defer("body").order_by("-updated"),"archived_pages":project.pages.filter(archived__isnull=False).order_by("title","pk").defer("body")})
 
 @login_required
 @require_GET
@@ -120,7 +121,7 @@ def read(request,pk,page_id):
     versions=list(page.revisions.order_by("-version").defer("body"))
     return render(request,"knowledge_page.html",{"project":project,"page":page,"write":write,"change":change,"html":markdown(page.body,project,change,page.title),
         "path":path(page),"menu":menu(project,page.pk),"versions":versions,"latest":versions[0] if versions else None,
-        "linked":page.tasks.order_by("pk"),"backlinks":pages_naming_page(page),
+        "linked":page.tasks.order_by("pk"),"files":page.files.defer("data").order_by("name","pk"),"draft":page.drafts.filter(author=request.user).first() if change else None,"backlinks":pages_naming_page(page),
         "other_tasks":project.task_set.exclude(pages=page).order_by("-pk").only("pk","title") if change else []})
 
 @login_required
@@ -129,22 +130,58 @@ def edit(request,pk,page_id=None):
     project=get_object_or_404(projects(request.user),pk=pk)
     page=get_object_or_404(project.pages,pk=page_id) if page_id else KnowledgePage(project=project)
     if not writable(request.user,project) or page.archived: return HttpResponseForbidden()
-    context={"project":project,"page":page,"write":True,"version":page.version}
-    first={"title":page.title,"body":page.body,"parent":page.parent_id} if page_id else {"title":request.GET.get("title","")[:200],"parent":request.GET.get("parent","")}
+    mine=project.drafts.filter(author=request.user,page=page_id)
+    if not page_id: mine=mine.filter(pk=whole(request.POST.get("draft_id") or request.GET.get("draft","")))
+    draft=mine.first()
+    source=draft or page
+    first={"title":source.title,"body":source.body,"parent":source.parent_id}
+    if not page_id and not draft: first={"title":request.GET.get("title","")[:200],"parent":request.GET.get("parent",""),"body":starters.text(project,request.GET.get("template",""))}
+    context={"project":project,"page":page,"write":True,"version":source.version,"draft":draft}
     with transaction.atomic():
         if request.method=="POST": lock(project)
         form=PageForm(request.POST or None,initial=first)
         form.fields["parent"].choices=parents(project,page)
         if request.method=="POST" and form.is_valid():
+            words={"title":form.cleaned_data["title"],"body":form.cleaned_data["body"],"parent_id":form.cleaned_data["parent"]}
+            sent=request.POST.get("replace") or request.POST.get("version","")
+            if "save_draft" in request.POST:
+                words["version"]=min(whole(sent) or 1,page.version)
+                draft=project.drafts.update_or_create(author=request.user,page_id=page_id,**({} if page_id else {"pk":draft.pk if draft else None}),defaults=words)[0]
+                messages.success(request,"Draft saved. Only you can see it until you publish.")
+                target=reverse("knowledge_edit",args=[pk,page_id]) if page_id else reverse("knowledge_new",args=[pk])+f"?draft={draft.pk}"
+                return redirect(target)
             if page_id:
                 page=project.pages.select_for_update().get(pk=page_id)
-                # The old number stays in the form, so saving again can't replace the newer version.
-                if request.POST.get("version")!=str(page.version): return render(request,"knowledge_edit.html",{**context,"form":form,"conflict":True,"version":request.POST.get("version","")},status=409)
+                # The old number stays in the form, so only a deliberate choice replaces the newer version.
+                if sent!=str(page.version): return render(request,"knowledge_edit.html",{**context,"form":form,"conflict":page.version,"version":request.POST.get("version","")},status=409)
                 if page.archived: return HttpResponseForbidden()
-            page.title,page.body,page.parent_id=(form.cleaned_data[k] for k in ("title","body","parent"))
+            page.title,page.body,page.parent_id=words["title"],words["body"],words["parent_id"]
             store(page,request.user.username)
+            files.claim(page,request.user)
+            mine.delete()
             return redirect("knowledge_page",pk=pk,page_id=page.pk)
-    return render(request,"knowledge_edit.html",{**context,"form":form})
+    return render(request,"knowledge_edit.html",{**context,"form":form,"starters":starters.choices(project) if not page_id and not draft and request.method=="GET" else [],"starter":request.GET.get("template","")})
+
+@login_required
+@require_POST
+def discard(request,pk,draft_id):
+    project=get_object_or_404(projects(request.user),pk=pk)
+    draft=get_object_or_404(project.drafts,pk=draft_id,author=request.user)
+    draft.delete()
+    messages.success(request,"Draft deleted.")
+    return redirect("knowledge_page",pk=pk,page_id=draft.page_id) if draft.page_id else redirect("knowledge_index",pk=pk)
+
+@login_required
+@require_POST
+def template(request,pk,page_id):
+    """Offer a page as a starting point in its workspace, or stop offering it."""
+    project=get_object_or_404(projects(request.user),pk=pk)
+    if not writable(request.user,project): return HttpResponseForbidden()
+    page=get_object_or_404(project.pages,pk=page_id,archived__isnull=True)
+    on=request.POST.get("template")=="1"
+    project.pages.filter(pk=page.pk).update(template=on)
+    messages.success(request,"New pages in this workspace can now start from this one." if on else "This page is no longer a template.")
+    return redirect("knowledge_page",pk=pk,page_id=page_id)
 
 @login_required
 @require_POST

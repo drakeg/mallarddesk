@@ -10,8 +10,8 @@ Status: ready = actionable; planned = dependency not complete. IDs map to SPRINT
 | WS-103 | P1 | Done | Persistent board ordering, list, filters | WS-102 |
 | WS-104 | P1 | Done | Navigation, branding, command palette | WS-101 |
 | KB-201 | P1 | Done | Knowledge hierarchy | Sprint 1 |
-| KB-202 | P1 | In progress | Markdown editing (done); attachments and Mermaid | KB-201 |
-| KB-203 | P1 | In progress | Compare and restore (done); templates, drafts and publishing | KB-202 |
+| KB-202 | P1 | Done | Document editing, attachments and Mermaid | KB-201 |
+| KB-203 | P1 | Done | Revisions, templates, drafts and publishing | KB-202 |
 | KB-204 | P1 | Done | Search and cross-links | KB-203 |
 | AG-301 | P1 | Planned | Epics, dependencies, custom workflows | Sprint 2 |
 | AG-302 | P1 | Planned | Sprint lifecycle | AG-301 |
@@ -32,6 +32,8 @@ Status: ready = actionable; planned = dependency not complete. IDs map to SPRINT
 - No password reset: without an email service, the site administrator sets a new password in Administration.
 - Tasks, pages and projects can't be deleted. Pages and projects can be archived; tasks only with their project.
 - Pages are listed by title; there is no hand-made order yet.
+- Drafts are saved by hand, not automatically. Files and drafts are not in the API yet.
+- Files are kept in the database: 4 MB each, 200 MB per workspace. Neon's free database is small, so watch its size.
 - License decision and dependency license review outstanding.
 
 Triage new defects by customer impact, security and reproducibility. Record acceptance criteria and evidence before closing.

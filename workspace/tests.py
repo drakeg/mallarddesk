@@ -636,7 +636,7 @@ class AccountTests(TestCase):
                 SiteConfiguration.objects.filter(pk=config.pk).update(timezone=name)
                 self.assertEqual(self.client.get("/").context["due_count"],due,name)
 
-class KnowledgeTests(TestCase):
+class KnowledgeBase(TestCase):
     def setUp(self):
         from .models import KnowledgePage
         self.user,self.viewer,self.outsider=(get_user_model().objects.create_user(n) for n in ("writer","viewer","outsider"))
@@ -662,6 +662,7 @@ class KnowledgeTests(TestCase):
         from .markup import render
         return render(body,self.project,write,**more)
 
+class KnowledgeTests(KnowledgeBase):
     def test_markdown_is_rendered_and_cannot_carry_code(self):
         html=self.html("# Top\n\n**bold** and `x`\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n- [x] done\n\n```sh\nls <dir>\n```\nhttps://example.com notes.md")
         for part in ("<h3>Top</h3>","<strong>bold</strong>","<td>1</td>",'type="checkbox"',"ls &lt;dir&gt;",'<a href="https://example.com" rel="nofollow noopener">'): self.assertIn(part,html)
@@ -848,3 +849,138 @@ class ExpiredFormTests(TestCase):
         self.assertContains(response,"This page was out of date",status_code=403)
         self.space.refresh_from_db()
         self.assertEqual(self.space.name,"Operations")
+
+PNG=b"\x89PNG\r\n\x1a\n"+b"0"*40
+
+class DraftFileTemplateTests(KnowledgeBase):
+    def upload(self,name="plan.png",data=PNG,page="",**more):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return self.client.post(self.base+"files/?format=json",{"file":SimpleUploadedFile(name,data),"page":page,**more})
+
+    def test_a_draft_is_private_and_changes_nothing_until_published(self):
+        page=self.make("Runbook","one")
+        self.assertRedirects(self.save(page,body="two secret",save_draft="1"),f"{self.base}{page.pk}/edit/")
+        page.refresh_from_db()
+        self.assertEqual((page.body,page.version),("one",1))
+        self.assertContains(self.client.get(f"{self.base}{page.pk}/edit/"),"two secret")
+        self.assertContains(self.client.get(f"{self.base}{page.pk}/"),"unpublished draft")
+        self.save(page,body="three secret",save_draft="1")
+        draft=self.project.drafts.get()
+        colleague=get_user_model().objects.create_user("colleague")
+        Membership.objects.create(space=self.space,user=colleague,role="member")
+        self.client.force_login(colleague)
+        for url in ("",f"{page.pk}/",f"{page.pk}/edit/",f"new/?draft={draft.pk}"): self.assertNotContains(self.client.get(self.base+url),"secret")
+        self.assertNotContains(self.client.get(self.base),"Your drafts")
+        self.assertEqual(self.client.post(f"{self.base}drafts/{draft.pk}/discard/").status_code,404)
+        self.client.force_login(self.user)
+        self.assertEqual(self.save(page,body="three secret").status_code,302)
+        page.refresh_from_db()
+        self.assertEqual((page.body,page.version,self.project.drafts.count()),("three secret",2,0))
+
+    def test_new_page_drafts(self):
+        send=lambda **data:self.client.post(self.base+"new/",{"title":"Idea","body":"a","parent":"","version":1,**data})
+        first=send(save_draft="1").url
+        send(title="Other",save_draft="1")
+        draft=self.project.drafts.get(title="Idea")
+        self.assertTrue(first.endswith(f"?draft={draft.pk}"))
+        send(body="b",save_draft="1",draft_id=draft.pk)
+        self.assertEqual(self.project.drafts.count(),2)
+        self.assertContains(self.client.get(first),f'name="draft_id" value="{draft.pk}"')
+        self.assertEqual(self.project.pages.count(),0)
+        send(body="c",draft_id=draft.pk)
+        self.assertEqual(list(self.project.pages.values_list("title","body")),[("Idea","c")])
+        self.assertEqual([d.title for d in self.project.drafts.all()],["Other"])
+        self.assertRedirects(self.client.post(f"{self.base}drafts/{self.project.drafts.get().pk}/discard/"),self.base)
+
+    def test_an_older_draft_needs_a_choice_to_replace_a_newer_version(self):
+        page=self.make("Runbook","one")
+        self.save(page,body="mine",save_draft="1")
+        self.project.drafts.update(version=1)
+        from .models import KnowledgePage
+        from .knowledge import store
+        page=KnowledgePage.objects.get(pk=page.pk); page.body="theirs"; store(page,"colleague")
+        url=f"{self.base}{page.pk}/edit/"
+        self.assertContains(self.client.get(url),'name="version" value="1"')
+        data={"title":"Runbook","body":"mine","parent":"","version":1}
+        refused=self.client.post(url,data)
+        self.assertContains(refused,'name="replace" value="2"',status_code=409)
+        store_again=KnowledgePage.objects.get(pk=page.pk); store_again.body="third"; store(store_again,"colleague")
+        self.assertEqual(self.client.post(url,{**data,"replace":"2"}).status_code,409)
+        self.assertEqual(self.client.post(url,{**data,"replace":"3"}).status_code,302)
+        self.assertEqual(list(page.revisions.order_by("version").values_list("body",flat=True)),["one","theirs","third","mine"])
+
+    def test_files_open_safely_and_only_for_members(self):
+        page=self.make("Runbook")
+        added=self.upload(page=page.pk).json()
+        self.assertTrue(added["image"])
+        shown=self.client.get(added["url"])
+        self.assertEqual((shown.content,shown["Content-Type"],shown["X-Content-Type-Options"]),(PNG,"image/png","nosniff"))
+        self.assertIn("private",shown["Cache-Control"])
+        # Names and claimed types are not believed.
+        for name,data in (("x.png",b"<script>alert(1)</script>"),("x.svg",b"<svg onload='alert(1)'/>"),("x.html",b"<h1>")):
+            got=self.client.get(self.upload(name,data,page.pk).json()["url"])
+            self.assertEqual(got["Content-Type"],"application/octet-stream")
+            self.assertTrue(got["Content-Disposition"].startswith("attachment"))
+            self.assertIn("sandbox",got["Content-Security-Policy"])
+        self.assertContains(self.client.get(f"{self.base}{page.pk}/"),"x.svg")
+        self.client.force_login(self.viewer)
+        self.assertEqual(self.client.get(added["url"]).status_code,200)
+        self.assertEqual(self.upload(page=page.pk).status_code,403)
+        self.assertEqual(self.client.post(added["url"]+"delete/").status_code,403)
+        self.client.force_login(self.outsider)
+        for response in (self.client.get(added["url"]),self.upload(page=page.pk),self.client.post(added["url"]+"delete/")): self.assertEqual(response.status_code,404)
+        self.client.logout()
+        self.assertEqual(self.client.get(added["url"]).status_code,302)
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(added["url"].replace(self.base,f"/projects/{self.sibling.pk}/knowledge/")).status_code,404)
+        self.assertRedirects(self.client.post(added["url"]+"delete/"),f"{self.base}{page.pk}/")
+        self.assertEqual(self.client.get(added["url"]).status_code,404)
+
+    def test_file_limits(self):
+        from unittest.mock import patch
+        page=self.make("Runbook")
+        for data in (b"",b"x"*(4*1024*1024+1)): self.assertEqual(self.upload(data=data,page=page.pk).status_code,400)
+        self.assertEqual(self.upload(page=self.foreign_page.pk).status_code,404)
+        self.upload(page=page.pk)
+        with patch("workspace.files.SPACE_LIMIT",60): self.assertIn("200 MB",self.upload(page=page.pk).json()["error"])
+        self.client.post(f"{self.base}{page.pk}/archive/",{"archive":"1"})
+        self.assertEqual(self.upload(page=page.pk).status_code,404)
+        self.assertEqual(self.client.post(f"{self.base}files/{page.files.get().pk}/delete/").status_code,403)
+
+    def test_files_of_an_unpublished_page(self):
+        from django.utils import timezone
+        from datetime import timedelta
+        kept,loose=self.upload().json()["url"],self.upload("loose.png").json()["url"]
+        body=f"![plan]({kept})"
+        self.client.post(self.base+"new/",{"title":"Idea","body":body,"parent":"","save_draft":"1"})
+        self.client.force_login(self.viewer)
+        self.assertEqual(self.client.get(kept).status_code,404)
+        self.client.force_login(self.user)
+        self.project.files.update(created=timezone.now()-timedelta(days=2))
+        self.upload("new.png")
+        self.assertEqual([self.client.get(u).status_code for u in (kept,loose)],[200,404])
+        self.client.post(self.base+"new/",{"title":"Idea","body":body,"parent":"","draft_id":self.project.drafts.get().pk})
+        page=self.project.pages.get()
+        self.assertEqual([f.name for f in page.files.all()],["plan.png"])
+        self.assertContains(self.client.get(f"{self.base}{page.pk}/"),f'<img src="{kept}" alt="plan"')
+
+    def test_templates_reach_the_workspace_and_no_further(self):
+        page=self.make("Release steps","- [ ] tag it")
+        url=f"{self.base}{page.pk}/template/"
+        self.client.post(url,{"template":"1"})
+        self.assertContains(self.client.get(self.base+"new/?template=runbook"),"## Before you start")
+        there=f"/projects/{self.sibling.pk}/knowledge/new/?template={page.pk}"
+        self.assertContains(self.client.get(there),"- [ ] tag it")
+        self.client.force_login(self.viewer)
+        self.assertEqual(self.client.post(url,{"template":"0"}).status_code,403)
+        self.client.force_login(self.outsider)
+        theirs=Project.objects.create(space=Space.objects.get(name="Rival"),name="Theirs")
+        self.assertNotContains(self.client.get(f"/projects/{theirs.pk}/knowledge/new/?template={page.pk}"),"tag it")
+        self.client.force_login(self.user)
+        self.client.post(url,{"template":"0"})
+        self.assertNotContains(self.client.get(there),"tag it")
+
+    def test_diagrams_are_escaped(self):
+        html=self.html("```mermaid\nA --> B<script>\n```")
+        self.assertIn('<div class="diagram"><pre><code class="language-mermaid">A --&gt; B&lt;script&gt;',html)
+        self.assertNotIn("diagram",self.html("```sh\nls\n```"))

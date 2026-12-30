@@ -4,6 +4,8 @@ Current controls: Django authentication, CSRF middleware, project membership sco
 
 Markdown: pages and task descriptions are rendered on the server with raw HTML turned off, so tags are shown as text, and links with script or HTML data addresses are not made. References resolve only inside the page's own project, so they can't reveal a title from elsewhere. Images in a page load from the address its author gave, which lets that site see a reader's IP address.
 
+Files: a file is served only to members of its workspace, and before its page is published only to the person who added it. PNG, JPEG, GIF and WebP open in the browser, recognized by their own first bytes; everything else, SVG and HTML included, is always a download. Every file is sent with nosniff and a sandboxing content policy. Files are not scanned for malware. Mermaid is served from this site, not a third party, and runs in its strict mode.
+
 Threat model: cross-tenant ID guessing, privilege escalation, CSRF, stored XSS, malicious attachments, leaked credentials, webhook forgery, search leakage and backup exposure. Test each relevant boundary as features ship. Never trust client-side permission checks. Keep secrets out of Git and logs. Restrict global administration to operators; tenant administrators receive scoped capabilities only.
 
 Report vulnerabilities privately to the repository owner rather than publishing exploit details. Production security gate: dependency review, secure deployment settings, rate limits, audit logs, attachment validation, restore verification and negative authorization tests.

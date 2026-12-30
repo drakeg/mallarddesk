@@ -19,7 +19,9 @@ from workspace import integration_admin
 urlpatterns += [path("spaces/<int:space_id>/integrations/",integration_admin.credentials,name="integration_credentials"), path("spaces/<int:space_id>/integrations/<int:token_id>/revoke/",integration_admin.revoke,name="integration_revoke")]
 
 from workspace import knowledge
-urlpatterns += [path("projects/<int:pk>/knowledge/",knowledge.index,name="knowledge_index"),path("projects/<int:pk>/knowledge/new/",knowledge.edit,name="knowledge_new"),path("projects/<int:pk>/knowledge/preview/",knowledge.preview,name="knowledge_preview"),path("projects/<int:pk>/knowledge/links/",knowledge.link,name="knowledge_link")]
+urlpatterns += [path("projects/<int:pk>/knowledge/",knowledge.index,name="knowledge_index"),path("projects/<int:pk>/knowledge/new/",knowledge.edit,name="knowledge_new"),path("projects/<int:pk>/knowledge/preview/",knowledge.preview,name="knowledge_preview"),path("projects/<int:pk>/knowledge/links/",knowledge.link,name="knowledge_link"),path("projects/<int:pk>/knowledge/drafts/<int:draft_id>/discard/",knowledge.discard,name="knowledge_discard"),path("projects/<int:pk>/knowledge/<int:page_id>/template/",knowledge.template,name="knowledge_template")]
+from workspace import files
+urlpatterns += [path("projects/<int:pk>/knowledge/files/",files.add,name="knowledge_files"),path("projects/<int:pk>/knowledge/files/<int:file_id>/",files.show,name="knowledge_file"),path("projects/<int:pk>/knowledge/files/<int:file_id>/delete/",files.remove,name="knowledge_file_delete")]
 urlpatterns += [path("projects/<int:pk>/knowledge/<int:page_id>/",knowledge.read,name="knowledge_page"),path("projects/<int:pk>/knowledge/<int:page_id>/edit/",knowledge.edit,name="knowledge_edit"),path("projects/<int:pk>/knowledge/<int:page_id>/archive/",knowledge.archive,name="knowledge_archive"),path("projects/<int:pk>/knowledge/<int:page_id>/versions/<int:version>/",knowledge.version,name="knowledge_version")]
 urlpatterns += [path("api/v1/projects/<int:pk>/pages/",knowledge.api),path("api/v1/projects/<int:pk>/pages/<int:page_id>/",knowledge.api)]
 
