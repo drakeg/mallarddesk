@@ -137,7 +137,7 @@ def tasks_api(request):
     try:
         project = Project.objects.get(pk=body.get("project_id"), space=token.space)
     except (Project.DoesNotExist, ValueError, TypeError):
-        return error("Project not found", 404)
+        return error("Task not found. List the project's tasks to find its number.", 404)
     if project.read_only:
         return error(ARCHIVED, 403)
     title = body.get("title")
@@ -175,7 +175,7 @@ def task_api(request, task_id):
         return error("Unauthorized", 401)
     task = Task.objects.filter(pk=task_id, project__space=token.space).prefetch_related("external_references").first()
     if not task:
-        return error("Task not found", 404)
+        return error("Task not found. List the project's tasks to find its number.", 404)
     if request.method == "GET":
         return JsonResponse({"version": "1", "item": serialize_task(task)})
     if len(request.body)>262144: return error("Request too large",413)
@@ -230,7 +230,7 @@ def task_reference_api(request, task_id, provider):
         Space.objects.select_for_update().get(pk=token.space.pk)
         task = Task.objects.select_for_update().filter(pk=task_id, project__space=token.space).first()
         if not task:
-            return error("Task not found", 404)
+            return error("Task not found. List the project's tasks to find its number.", 404)
         links = ExternalReference.objects.filter(provider=provider)
         if ref and links.filter(task__project__space=token.space, external_id=ref["external_id"]).exclude(task=task).exists():
             return error("Already linked to another task", 409)
