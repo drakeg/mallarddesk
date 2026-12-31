@@ -15,3 +15,9 @@ Report vulnerabilities privately to the repository owner rather than publishing 
 Help center: only pages marked public are shown, through the help desk's link, and only while that link is on. Their files are served there too. Links to other pages work only when those are public, and task numbers stay plain text. Integration tokens can edit a public page but can't make a page public.
 
 Files on requests: customers reach only the files they sent and those sent to them, through their private link; files on internal notes stay with the team. Only PNG, JPEG, GIF and WebP open in the browser. Anything else is a download. Customers are limited to 4 MB a message, 25 MB an hour and 100 MB in total per workspace.
+
+Webhooks: only owners, admins and connected apps can set an address. It must be HTTPS and every IP address behind its name must be public; the connection goes to the address that was checked, so the name can't be pointed elsewhere in between. Redirects aren't followed and nothing of the answer is shown beyond its status code. A self-hosted operator can allow the server's own network under Settings; link-local addresses, where cloud servers keep credentials, stay blocked, and the hosted site ignores the setting. Messages hold IDs and statuses, not titles, text or customer details. The signing secret has to be stored as it is, because it signs each message, so anyone who can read the database can read it; it can't be used to sign in or call the API.
+
+Ratings: whoever has a request's private link can rate it, once it is resolved, at most five changes an hour.
+
+Own fields: customers see only fields marked for the request form, and their own answers to them.

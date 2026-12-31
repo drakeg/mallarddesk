@@ -45,3 +45,7 @@ urlpatterns += [path("help/<str:code>/articles/<int:page_id>/",desk.article,name
 
 from workspace import columns, filters, reports
 urlpatterns += [path("projects/<int:pk>/reports/",reports.index,name="reports"),path("projects/<int:pk>/columns/",columns.save,name="columns"),path("projects/<int:pk>/filters/",filters.save,name="filters"),path("projects/<int:pk>/replies/",desk.replies,name="replies"),path("projects/<int:pk>/knowledge/<int:page_id>/public/",knowledge.publish,name="knowledge_public")]
+
+from workspace import custom, webhooks
+urlpatterns += [path("projects/<int:pk>/fields/",custom.save,name="custom_fields"),path("spaces/<int:space_id>/webhooks/",webhooks.change,name="webhooks")]
+urlpatterns += [path("api/v1/webhook/",webhooks.api),path("api/v1/tasks/<int:task_id>/comments/",ecosystem.comments_api)]

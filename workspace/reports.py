@@ -103,6 +103,9 @@ def desk(request,project):
     came=list(items.filter(created__gte=since).values_list("created",flat=True))
     replied=list(items.filter(responded__gte=since).values_list("created","responded","respond_due"))
     solved=list(items.filter(status="done",completed__gte=since).values_list("created","completed","resolve_due","assignee__username"))
+    rated=list(items.filter(rated__gte=since).exclude(rating="").order_by("-rated").select_related("assignee","project"))
+    opinions={}
+    for t in rated: opinions.setdefault(t.assignee.username if t.assignee else "Unassigned",[]).append(t.rating=="good")
     size=1 if days==7 else 5 if days==30 else 15
     groups,end=[],today
     while end>=today-timedelta(days=days-1):
@@ -117,7 +120,8 @@ def desk(request,project):
         "received":len(came),"resolved":len(solved),"open":waiting.count(),"late":waiting.filter(is_late()).count(),
         "first_reply":span([r-c for c,r,_ in replied]),"first_share":share([r<=d for _,r,d in replied if d]),
         "solution":span([d-c for c,d,_,_ in solved]),"solution_share":share([done<=due for _,done,due,_ in solved if due]),
-        "people":sorted(((name,len(times),span(times)) for name,times in people.items()),key=lambda p:(-p[1],p[0]))})
+        "rated":len(rated),"satisfied":share([t.rating=="good" for t in rated]),"good":sum(t.rating=="good" for t in rated),"notes":[t for t in rated if t.rating_note][:10],
+        "people":sorted(((name,len(times),span(times),share(opinions.get(name,[]))) for name,times in people.items()),key=lambda p:(-p[1],p[0]))})
 
 @login_required
 def index(request,pk):

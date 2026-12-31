@@ -7,7 +7,7 @@
     const menu = event.key === "Escape" && menus.find(item => item.open);
     if (menu) { menu.open = false; menu.querySelector("summary").focus(); }
   });
-  document.addEventListener("submit", event => { if (event.target.dataset.confirm && !confirm(event.target.dataset.confirm)) event.preventDefault(); });
+  document.addEventListener("submit", event => { const question = event.submitter?.dataset.confirm || event.target.dataset.confirm; if (question && !confirm(question)) event.preventDefault(); });
   // A changed field saves itself. Dates and numbers wait until you leave them.
   document.querySelectorAll("[data-submit]").forEach(field => {
     field.form.classList.add("auto");
