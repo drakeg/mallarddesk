@@ -16,6 +16,13 @@
         "postgres"
       ],
       "allowedVersions": "<18"
+    },
+    {
+      "description": "markdown-it-py calls a function that linkify-it-py 3 removed, and asks for a version below 3. Remove this rule when markdown-it-py supports 3.",
+      "matchPackageNames": [
+        "linkify-it-py"
+      ],
+      "allowedVersions": "<3"
     }
   ]
 }
