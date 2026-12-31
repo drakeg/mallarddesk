@@ -86,7 +86,9 @@ def token_api(request):
             return token
         if not token:
             return error("Unauthorized", 401)
+        from .webhooks import Webhook
         IntegrationToken.objects.filter(pk=token.pk).update(revoked_at=timezone.now())
+        Webhook.objects.filter(token=token).delete()
         return JsonResponse({"version": "1", "disconnected": True})
     if len(request.body) > 4096:
         return error("Request too large", 413)

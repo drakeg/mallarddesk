@@ -1477,7 +1477,7 @@ class HelpCenterTests(HelpDeskBase):
         self.client.force_login(self.agent)
         got=self.client.get(self.base+"reports/").context
         self.assertEqual([got[k] for k in ("received","resolved","open","late","first_reply","first_share","solution","solution_share")],[2,1,2,2,"5.5 hours","50%","10 hours","100%"])
-        self.assertEqual(got["people"],[("agent",1,"10 hours")])
+        self.assertEqual(got["people"],[("agent",1,"10 hours","–")])
         self.assertEqual(self.client.get(self.base+"reports/?days=90").context["received"],3)
         for g in ("7","30","90"): self.assertEqual(sum(x["first"] for x in self.client.get(self.base+"reports/?days="+g).context["chart"]["groups"]),2 if g!="90" else 3)
 
@@ -1496,3 +1496,332 @@ class NameTests(TestCase):
         env={**os.environ,"DJANGO_SETTINGS_MODULE":"app.settings","VERCEL":"1","PGHOST":"db.example","PGPASSWORD":"a-long-database-password","SECRET_KEY":"","DEBUG":"0"}
         for name in ("DB_HOST","DB_PASSWORD"): env.pop(name,None)
         self.assertEqual(subprocess.run([sys.executable,"-c",code],env=env,capture_output=True,text=True).stdout.strip(),"hello")
+
+class RatingTests(HelpDeskBase):
+    def setUp(self):
+        super().setUp()
+        self.send()
+        self.task=Task.objects.get()
+        self.page=f"/help/request/{self.task.track}/"
+    def solve(self): Task.objects.filter(pk=self.task.pk).update(status="done",completed="2026-12-30T10:00Z",assignee=self.agent)
+    def test_customer_rates_a_resolved_request(self):
+        from .models import Notification
+        self.assertNotContains(self.client.get(self.page),"How did we do?")
+        self.client.post(self.page,{"rating":"good"})
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.rating,"")
+        self.solve()
+        self.assertContains(self.client.get(self.page),"How did we do?")
+        Notification.objects.all().delete()
+        self.client.post(self.page,{"rating":"bad","note":"Slow <b>reply</b>"})
+        self.task.refresh_from_db()
+        self.assertEqual((self.task.rating,self.task.rating_note,self.task.status),("bad","Slow <b>reply</b>","done"))
+        self.assertEqual(list(Notification.objects.values_list("user__username",flat=True)),["agent"])
+        self.client.post(self.page,{"rating":"bad","note":"Slow <b>reply</b>"})
+        self.assertEqual(Notification.objects.count(),1)
+        self.client.post(self.page,{"rating":"superb"})
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.rating,"bad")
+        for n in range(8): self.client.post(self.page,{"rating":"good","note":str(n)})
+        self.assertEqual(self.task.events.filter(action__startswith="Rated").count(),5)
+    def test_team_sees_ratings(self):
+        self.solve()
+        self.client.post(self.page,{"rating":"bad","note":"Slow <b>reply</b>"})
+        self.client.force_login(self.agent)
+        report=self.client.get(self.base+"reports/")
+        self.assertContains(report,"0% satisfied")
+        self.assertContains(report,"Slow &lt;b&gt;reply")
+        self.assertContains(self.client.get(self.base+"?queue=resolved"),"Not good")
+        self.assertContains(self.client.get(f"{self.base}tasks/{self.task.pk}/"),"Not good")
+
+class CustomFieldTests(WorkItemBase):
+    def setUp(self):
+        super().setUp()
+        from .models import CustomField
+        make=lambda n,name,kind,**more:CustomField.objects.create(project=self.project,name=name,kind=kind,position=n,**more)
+        self.text,self.number,self.date,self.choice,self.check=make(0,"Version","text"),make(1,"Site","number"),make(2,"Opens","date"),make(3,"Size","choice",options=["Small","Large"]),make(4,"Paid","check")
+    def set(self,task,field,value):
+        response=self.client.post(self.url(task,"fields/"),{field.key:value})
+        task.refresh_from_db()
+        return response
+    def test_side_panel_saves_each_type(self):
+        task=self.item()
+        for field,value in ((self.text,"1.2"),(self.number,"3.5"),(self.date,"2027-01-04"),(self.choice,"Large"),(self.check,"no")): self.set(task,field,value)
+        self.assertEqual(task.custom,{self.text.key:"1.2",self.number.key:3.5,self.date.key:"2027-01-04",self.choice.key:"Large",self.check.key:False})
+        self.assertEqual(list(task.events.values_list("action",flat=True))[-1],"Paid is now No")
+        for field,value in ((self.number,"many"),(self.choice,"Huge"),(self.date,"soon")): self.set(task,field,value)
+        self.assertEqual(task.custom[self.number.key],3.5)
+        events=task.events.count()
+        self.set(task,self.number,"3.50")
+        self.assertEqual(task.events.count(),events)
+        self.set(task,self.text,"")
+        self.assertNotIn(self.text.key,task.custom)
+        page=self.client.get(self.url(task))
+        self.assertContains(page,'value="2027-01-04"')
+        self.assertContains(page,'value="3.5"')
+        self.client.force_login(self.viewer)
+        self.assertEqual(self.set(task,self.text,"x").status_code,403)
+        self.assertContains(self.client.get(self.url(task)),"4 Jan 2027")
+        self.client.force_login(self.outsider)
+        self.assertEqual(self.set(task,self.text,"x").status_code,404)
+    def test_edit_form_and_a_choice_that_is_gone(self):
+        self.client.post(self.base+"new/",{"title":"Made","status":"todo","priority":"normal",self.choice.key:"Large",self.number.key:"4"})
+        task=Task.objects.get(title="Made")
+        self.assertEqual(task.custom,{self.choice.key:"Large",self.number.key:4})
+        self.choice.options=["Small"]
+        self.choice.save()
+        self.client.post(self.url(task,"edit/"),{"title":"Made","status":"todo","priority":"normal",self.choice.key:"Large"})
+        task.refresh_from_db()
+        self.assertEqual(task.custom,{self.choice.key:"Large"})
+    def test_filter_and_saved_filter(self):
+        a,b=self.item("Alpha"),self.item("Beta")
+        self.set(a,self.choice,"Large")
+        self.set(b,self.check,"no")
+        self.assertEqual([t.title for t in self.client.get(self.base+f"?view=list&{self.choice.key}=Large").context["items"]],["Alpha"])
+        self.assertEqual([t.title for t in self.client.get(self.base+f"?view=list&{self.check.key}=no").context["items"]],["Beta"])
+        self.client.post(self.base+"filters/",{"name":"Big","query":f"{self.choice.key}=Large&junk=1&f1x=2"})
+        self.assertEqual(self.project.saved_filters.get().query,f"{self.choice.key}=Large")
+    def form(self,**more):
+        rows={}
+        for i,f in enumerate(self.project.custom_fields.all()): rows|={f"id_{i}":f.pk,f"name_{i}":f.name,f"kind_{i}":f.kind,f"options_{i}":", ".join(f.options)}
+        return {**rows,**more}
+    def test_settings(self):
+        url=self.base+"fields/"
+        self.client.post(url,self.form(name_20="Colour",kind_20="choice",options_20="Red, Blue,Red"))
+        added=self.project.custom_fields.last()
+        self.assertEqual((added.name,added.options,added.ask),("Colour",["Red","Blue"],""))
+        for wrong in ({"name_20":"version","kind_20":"text"},{"name_20":"New","kind_20":"choice"},{"name_20":"New","kind_20":"magic"}):
+            self.client.post(url,self.form(**wrong))
+            self.assertEqual(self.project.custom_fields.count(),6)
+        self.client.post(url,self.form(kind_0="number",up="1"))
+        self.assertEqual([(f.name,f.kind) for f in self.project.custom_fields.all()][:2],[("Site","number"),("Version","text")])
+        task=self.item()
+        self.set(task,self.text,"9")
+        self.set(task,self.check,"yes")
+        self.client.post(url,{**self.form(),"name_1":""})
+        self.assertEqual(self.project.custom_fields.count(),6)
+        self.client.post(url,self.form(remove=[f.name for f in self.project.custom_fields.all()].index("Version")))
+        self.project.refresh_from_db()
+        self.assertFalse(self.project.custom_fields.filter(name="Version").exists())
+        task.refresh_from_db()
+        self.assertEqual(task.custom,{self.check.key:True})
+        self.client.force_login(self.mate)
+        self.assertEqual(self.client.post(url,self.form()).status_code,403)
+        self.client.force_login(self.outsider)
+        self.assertEqual(self.client.post(url,self.form()).status_code,404)
+
+class RequestFieldTests(HelpDeskBase):
+    def test_customers_fill_in_what_is_asked(self):
+        from .models import CustomField
+        make=lambda name,ask,**more:CustomField.objects.create(project=self.desk,name=name,ask=ask,**{"kind":"text",**more})
+        site,inside,size=make("Site number","required"),make("Margin",""),make("Rig","optional",kind="choice",options=["Van","Trailer"])
+        page=self.client.get("/help/open-door/")
+        self.assertContains(page,"Site number")
+        self.assertNotContains(page,"Margin")
+        _,none=self.send()
+        self.assertIsNone(none)
+        _,task=self.send(**{site.key:"14",inside.key:"99",size.key:"Van"})
+        self.assertEqual(task.custom,{site.key:"14",size.key:"Van"})
+        task.custom={**task.custom,inside.key:"secret margin"}
+        task.save()
+        seen=self.client.get(f"/help/request/{task.track}/")
+        self.assertContains(seen,"14")
+        self.assertNotContains(seen,"secret margin")
+
+class APIWorkBase(WorkItemBase):
+    def setUp(self):
+        super().setUp()
+        self.auth=self.connect("Paperclip","tasks:read","tasks:write")
+        self.client.logout()
+    def connect(self,name,*scopes):
+        from .ecosystem import create_integration_token
+        self.token,raw=create_integration_token(self.space,name,scopes,self.user)
+        return {"HTTP_AUTHORIZATION":"Bearer "+raw}
+    def call(self,method,path,body=None,auth=None):
+        response=getattr(self.client,method)("/api/v1/"+path,data=json.dumps(body) if body is not None else None,content_type="application/json",**(auth or self.auth))
+        return response.status_code,response.json()
+    def make(self,**body): return self.call("post","tasks/",{"project_id":self.project.pk,"title":"New",**body})
+
+class APIWorkTests(APIWorkBase):
+    def test_types_points_and_parents(self):
+        status,epic=self.make(type="epic")
+        self.assertEqual(status,201)
+        _,story=self.make(type="story",points=5,parent_id=epic["item"]["id"])
+        self.assertEqual((story["item"]["type"],story["item"]["points"],story["item"]["parent_id"]),("story",5,epic["item"]["id"]))
+        from .models import Sprint
+        sprint=Sprint.objects.create(project=self.project,name="One",starts="2027-01-01",ends="2027-01-10")
+        Task.objects.filter(pk=story["item"]["id"]).update(sprint=sprint)
+        _,sub=self.make(type="subtask",parent_id=int(story["item"]["id"]))
+        self.assertEqual(Task.objects.get(pk=sub["item"]["id"]).sprint,sprint)
+        foreign=Task.objects.create(project=Project.objects.create(space=self.rival,name="Secret"),title="Theirs")
+        for wrong in ({"type":"subtask"},{"type":"request"},{"type":["epic"]},{"points":-1},{"points":True},{"points":"3"},{"points":1000},{"parent_id":foreign.pk},{"parent_id":True},{"parent_id":"1;"},{"type":"epic","parent_id":epic["item"]["id"]}):
+            self.assertEqual(self.make(**wrong)[0],400,wrong)
+        path=f"tasks/{story['item']['id']}/"
+        self.assertEqual(self.call("patch",path,{"type":"epic","parent_id":None})[0],400)
+        self.assertEqual(self.call("patch",path,{"parent_id":sub["item"]["id"]})[0],400)
+        self.assertEqual(self.call("patch",path,{"points":None,"parent_id":None})[1]["item"]["points"],None)
+        self.assertEqual(self.call("patch",f"tasks/{epic['item']['id']}/",{"title":"Renamed"})[1]["item"]["type"],"epic")
+        self.assertEqual(Task.objects.get(pk=story["item"]["id"]).sprint,sprint)
+    def test_own_fields(self):
+        from .models import CustomField
+        CustomField.objects.create(project=self.project,name="Size",kind="choice",options=["Small","Large"])
+        CustomField.objects.create(project=self.project,name="Paid",kind="check",position=1)
+        CustomField.objects.create(project=self.project,name="Site",kind="number",position=2)
+        _,made=self.make(fields={"size":"Large","Paid":True,"Site":4.5})
+        self.assertEqual(made["item"]["fields"],{"Size":"Large","Paid":True,"Site":4.5})
+        for wrong in ({"Size":"Huge"},{"Nope":"x"},{"Paid":"yes"},{"Site":True},{"Site":"4"},["Size"],{"Size":3}): self.assertEqual(self.make(fields=wrong)[0],400,wrong)
+        self.assertEqual(self.call("patch",f"tasks/{made['item']['id']}/",{"fields":{"Size":None}})[1]["item"]["fields"],{"Size":None,"Paid":True,"Site":4.5})
+        self.assertEqual(self.call("get","projects/")[1]["items"][0]["fields"][0],{"name":"Size","type":"choice","options":["Small","Large"]})
+    def test_comments(self):
+        from .models import Notification
+        task=self.item(assignee=self.mate)
+        path=f"tasks/{task.pk}/comments/"
+        status,made=self.call("post",path,{"body":"Done, @greg","external_id":"c-1"})
+        self.assertEqual((status,made["item"]["app"],made["item"]["author"]),(201,"Paperclip",None))
+        self.assertEqual(self.call("post",path,{"body":"Done, @greg","external_id":"c-1"})[1]["replayed"],True)
+        self.assertEqual(sorted(Notification.objects.values_list("user__username",flat=True)),["greg","sam"])
+        self.assertEqual(len(self.call("get",path)[1]["items"]),1)
+        for wrong in ({"body":" "},{"body":3},{"body":"x","public":True},{"body":"x","public":1},{"body":"x","author":"greg"},{}): self.assertEqual(self.call("post",path,wrong)[0],400,wrong)
+        reader=self.connect("Reader","tasks:read")
+        self.assertEqual(self.call("post",path,{"body":"x"},reader)[0],401)
+        theirs=Task.objects.create(project=Project.objects.create(space=self.rival,name="Secret"),title="Theirs")
+        for method,body in (("get",None),("post",{"body":"x"})): self.assertEqual(self.call(method,f"tasks/{theirs.pk}/comments/",body)[0],404)
+        self.client.force_login(self.user)
+        self.assertContains(self.client.get(self.url(task)),"Paperclip")
+        self.project.archived="2026-12-30T00:00Z"
+        self.project.save()
+        self.assertEqual(self.call("post",path,{"body":"x"})[0],403)
+    def test_public_reply_on_a_request(self):
+        desk=Project.objects.create(space=self.space,name="Desk",kind="desk",portal="door")
+        task=Task.objects.create(project=desk,title="Help",customer="Pat")
+        self.call("post",f"tasks/{task.pk}/comments/",{"body":"Internal thought"})
+        task.refresh_from_db()
+        self.assertIsNone(task.responded)
+        self.call("post",f"tasks/{task.pk}/comments/",{"body":"Try again now","public":True})
+        task.refresh_from_db()
+        self.assertTrue(task.responded and task.status=="todo")
+        page=self.client.get(f"/help/request/{task.track}/")
+        self.assertContains(page,"Try again now")
+        self.assertNotContains(page,"Internal thought")
+        self.assertNotContains(page,"Paperclip")
+        self.assertEqual(self.call("patch",f"tasks/{task.pk}/",{"points":3})[0],400)
+
+class WebhookTests(APIWorkBase):
+    """Against a real server on this computer, so signing and sending are checked for real."""
+    SECRET="a-secret-that-only-both-sides-know-1"
+    def setUp(self):
+        import http.server, threading
+        from .models import SiteConfiguration
+        super().setUp()
+        SiteConfiguration.objects.update_or_create(pk=1,defaults={"private_webhooks":True})
+        self.got,self.answer=got,answer=[],[200]
+        class Receiver(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append((self.path,dict(self.headers),self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(answer[0])
+                if answer[0]==302: self.send_header("Location","/elsewhere")
+                self.end_headers()
+            def log_message(self,*_): pass
+        server=http.server.ThreadingHTTPServer(("127.0.0.1",0),Receiver)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.address=f"http://127.0.0.1:{server.server_port}/hook"
+    def types(self): return [e["type"] for _,_,body in self.got for e in json.loads(body)["events"]]
+    def on(self,url=None): return self.call("put","webhook/",{"url":url or self.address,"secret":self.SECRET})
+    def test_an_app_hears_of_changes_but_not_its_own(self):
+        import hashlib, hmac
+        status,made=self.on()
+        self.assertEqual((status,made["item"]["active"],self.types()),(200,True,["ping"]))
+        self.got.clear()
+        self.make()
+        self.assertEqual(self.types(),[])
+        task=Task.objects.get()
+        self.client.force_login(self.user)
+        self.client.post(self.url(task,"move/"),{"status":"done"})
+        self.client.post(self.base+"comments/",{"task":task.pk,"body":"Hi"})
+        self.client.post(self.base+"knowledge/new/",{"title":"Plan","body":"x"})
+        self.assertEqual(self.types(),["task.updated","comment.created"])
+        _,headers,body=self.got[0]
+        event=json.loads(body)["events"][0]
+        self.assertEqual((event["task_id"],event["status"],event["key"]),(str(task.pk),"done",task.label))
+        self.assertNotIn(b"title",body)
+        stamp,signature=(part.split("=")[1] for part in headers["MallardDesk-Signature"].split(","))
+        self.assertEqual(signature,hmac.new(self.SECRET.encode(),stamp.encode()+b"."+body,hashlib.sha256).hexdigest())
+        self.assertEqual(self.token.webhook.events.count(),0)
+    def test_failures_wait_and_are_tried_again(self):
+        from .models import Notification, Webhook
+        self.on()
+        self.answer[0]=500
+        self.client.force_login(self.user)
+        task=self.item()
+        self.assertEqual(self.token.webhook.events.count(),1)
+        self.client.post(self.url(task,"move/"),{"status":"todo"})
+        hook=Webhook.objects.get()
+        self.assertEqual((hook.failures,hook.events.count(),hook.busy),(1,2,None))
+        self.got.clear()
+        self.client.post(self.url(task,"move/"),{"status":"doing"})
+        self.assertEqual(self.got,[])
+        self.answer[0]=200
+        Webhook.objects.update(retry_at="2026-01-01T00:00Z")
+        self.call("get","tasks/")
+        self.assertEqual(self.types(),["task.created","task.updated"])
+        hook.refresh_from_db()
+        self.assertEqual((hook.failures,hook.problem,hook.events.count()),(0,"",0))
+        self.answer[0]=302
+        self.client.post(self.url(task,"move/"),{"status":"done"})
+        self.assertFalse(any(path=="/elsewhere" for path,_,_ in self.got))
+        Webhook.objects.update(retry_at="2026-01-01T00:00Z",failing="2026-01-01T00:00Z")
+        Notification.objects.all().delete()
+        self.call("get","tasks/")
+        hook.refresh_from_db()
+        self.assertEqual((hook.active,hook.events.count(),Notification.objects.get().user),(False,0,self.user))
+    def test_a_rolled_back_change_is_not_told(self):
+        from django.db import transaction
+        self.on()
+        with self.assertRaises(ValueError), transaction.atomic():
+            self.item()
+            raise ValueError()
+        self.assertEqual(self.token.webhook.events.count(),0)
+    def test_ended_connections_hear_nothing(self):
+        from .models import Webhook
+        self.on()
+        self.got.clear()
+        type(self.token).objects.update(expires_at="2026-01-01T00:00Z")
+        self.client.force_login(self.user)
+        self.client.post(self.base+"new/",{"title":"Quiet","status":"todo","priority":"normal"})
+        self.assertEqual((self.got,self.token.webhook.events.count()),([],0))
+        self.client.post(f"/spaces/{self.space.pk}/integrations/{self.token.pk}/revoke/")
+        self.assertFalse(Webhook.objects.exists())
+    def test_addresses(self):
+        from django.test import override_settings
+        from .models import SiteConfiguration, Webhook
+        self.assertEqual(self.call("put","webhook/",{"url":self.address,"secret":"short"})[0],400)
+        self.answer[0]=404
+        self.assertEqual(self.on()[0],422)
+        for url in ("ftp://example.com/","https://user:pass@example.com/","https://exa mple.com/","http://169.254.169.254/latest/","nonsense","https://example.com:99999/"): self.assertEqual(self.on(url)[0],422,url)
+        self.answer[0]=200
+        with override_settings(HOSTED=True): self.assertEqual(self.on()[0],422)
+        SiteConfiguration.objects.update(private_webhooks=False)
+        self.assertEqual(self.on()[0],422)
+        for url in ("https://127.0.0.1/","https://10.0.0.1/","https://[::1]/","https://[::ffff:127.0.0.1]/"): self.assertIn("private network",self.on(url)[1]["error"])
+        self.assertEqual((Webhook.objects.count(),len(self.got)),(0,1))
+    def test_by_hand(self):
+        from .models import Webhook
+        url=f"/spaces/{self.space.pk}/webhooks/"
+        for user,status in ((self.mate,403),(self.outsider,404)):
+            self.client.force_login(user)
+            self.assertEqual(self.client.post(url,{"url":self.address}).status_code,status)
+        self.client.force_login(self.user)
+        page=self.client.post(url,{"url":self.address})
+        hook=Webhook.objects.get()
+        self.assertContains(page,hook.secret)
+        self.assertNotContains(self.client.get(f"/spaces/{self.space.pk}/integrations/"),hook.secret)
+        self.client.post(url,{"test":hook.pk})
+        self.client.post(self.base+"knowledge/new/",{"title":"Plan","body":"x"})
+        self.assertEqual(self.types()[:2],["ping","page.created"])
+        self.client.force_login(self.outsider)
+        self.assertEqual(self.client.post(f"/spaces/{self.rival.pk}/webhooks/",{"remove":hook.pk}).status_code,404)
+        self.client.force_login(self.user)
+        self.client.post(url,{"remove":hook.pk})
+        self.assertFalse(Webhook.objects.exists())

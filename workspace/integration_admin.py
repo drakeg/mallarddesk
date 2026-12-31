@@ -8,6 +8,11 @@ from .ecosystem import IntegrationToken, create_integration_token
 
 SCOPES = ('projects:write', 'tasks:read', 'tasks:write', 'knowledge:read', 'knowledge:write')
 
+def page(request, space, status=200, **more):
+    apps = IntegrationToken.objects.filter(space=space).select_related('webhook').order_by('-pk')
+    return render(request, 'integrations.html', {'space': space, 'credentials': apps,
+        'webhooks': space.webhooks.filter(token=None).order_by('pk'), **more}, status=status)
+
 @login_required
 def credentials(request, space_id):
     membership = get_object_or_404(Membership, user=request.user, space_id=space_id)
@@ -20,12 +25,8 @@ def credentials(request, space_id):
         if name and len(name) <= 100 and scopes and set(scopes).issubset(SCOPES):
             _, raw = create_integration_token(membership.space, name, scopes, request.user)
         else:
-            return render(request, 'integrations.html', {'space': membership.space,
-                'credentials': IntegrationToken.objects.filter(space=membership.space).order_by('-pk'),
-                'error': 'Provide a name and select approved scopes.'}, status=400)
-    return render(request, 'integrations.html', {'space': membership.space,
-        'credentials': IntegrationToken.objects.filter(space=membership.space).order_by('-pk'),
-        'new_secret': raw})
+            return page(request, membership.space, 400, error='Provide a name and select approved scopes.')
+    return page(request, membership.space, new_secret=raw)
 
 @login_required
 @require_POST
@@ -35,4 +36,5 @@ def revoke(request, space_id, token_id):
     if membership.role not in ('owner','admin'):
         return HttpResponseForbidden()
     IntegrationToken.objects.filter(pk=token_id, space=membership.space, revoked_at__isnull=True).update(revoked_at=timezone.now())
+    membership.space.webhooks.filter(token=token_id).delete()
     return redirect('integration_credentials', space_id=space_id)

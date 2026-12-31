@@ -79,10 +79,26 @@ class Column(models.Model):
         ordering = ["position","pk"]
     @property
     def key(self): return str(self.pk) if self.pk else self.category
+class CustomField(models.Model):
+    """A field that a project adds to its own tasks or requests."""
+    KINDS = [("text","Text"),("number","Number"),("date","Date"),("choice","Choice"),("check","Yes or no")]
+    ASK = [("","Not asked"),("optional","Optional"),("required","Required")]
+    project = models.ForeignKey(Project,on_delete=models.CASCADE,related_name="custom_fields")
+    name = models.CharField(max_length=40)
+    kind = models.CharField(max_length=10,choices=KINDS)
+    options = models.JSONField(default=list,blank=True)
+    position = models.PositiveSmallIntegerField(default=0)
+    # Whether customers fill it in on the request form.
+    ask = models.CharField(max_length=10,choices=ASK,blank=True,default="")
+    class Meta:
+        ordering = ["position","pk"]
+    @property
+    def key(self): return f"f{self.pk}"
 class Task(models.Model):
     STATES = [("backlog","Backlog"),("todo","To do"),("doing","In progress"),("done","Done")]
     DESK_STATES = [("backlog","New"),("todo","Open"),("doing","In progress"),("done","Resolved")]
     TYPES = [("epic","Epic"),("story","Story"),("task","Task"),("bug","Bug"),("subtask","Subtask"),("request","Request")]
+    RATINGS = [("good","Good"),("bad","Not good")]
     project = models.ForeignKey(Project,on_delete=models.CASCADE)
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True)
@@ -114,6 +130,12 @@ class Task(models.Model):
     respond_due = models.DateTimeField(null=True,editable=False)
     resolve_due = models.DateTimeField(null=True,editable=False)
     responded = models.DateTimeField(null=True,editable=False)
+    # What the customer thought of it, asked once it is resolved.
+    rating = models.CharField(max_length=4,choices=RATINGS,blank=True,default="",db_default="",editable=False)
+    rating_note = models.TextField(blank=True,default="",db_default="",editable=False)
+    rated = models.DateTimeField(null=True,editable=False)
+    # Values of the project's own fields, as {"f12": value}. See custom.py.
+    custom = models.JSONField(null=True,blank=True,default=dict,editable=False)
     class Meta:
         constraints = [models.UniqueConstraint(fields=["project","number"],condition=Q(number__gt=0),name="unique_task_number")]
     @property
@@ -174,6 +196,7 @@ class SiteConfiguration(models.Model):
     organization = models.CharField(max_length=120,blank=True)
     timezone = models.CharField(max_length=64,default="UTC")
     contact_email = models.EmailField(blank=True)
+    private_webhooks = models.BooleanField(default=False,db_default=False)
     def __str__(self):
         return self.name
 
@@ -274,6 +297,9 @@ class Comment(models.Model):
     # On a request, a comment is a note for the team unless it was sent to the customer or came from them.
     public = models.BooleanField(default=False)
     from_customer = models.BooleanField(default=False)
+    # The connected app that wrote it, and that app's own number for it, so a repeated call adds nothing.
+    app = models.CharField(max_length=100,blank=True,default="",db_default="")
+    external_id = models.CharField(max_length=160,blank=True,default="",db_default="")
     created = models.DateTimeField(auto_now_add=True)
     class Meta:
         ordering = ["created","pk"]
@@ -303,3 +329,5 @@ class SavedReply(models.Model):
     body = models.TextField()
     class Meta:
         ordering = ["title","pk"]
+
+from .webhooks import Webhook, WebhookEvent

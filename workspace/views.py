@@ -8,6 +8,7 @@ from django.views.decorators.http import require_POST
 from django import forms
 from django.db.models import Count, Q
 from django.utils import timezone
+from . import custom
 from .models import Space, Membership, Project, Task, TaskEvent
 DATE = forms.DateInput(format="%Y-%m-%d",attrs={"type":"date"})
 class StatusField:
@@ -20,7 +21,7 @@ class StatusField:
         column=self.instance.project.column(self.cleaned_data["status"])
         self.instance.column=column if column.pk else None
         return column.category
-class TaskForm(StatusField,forms.ModelForm):
+class TaskForm(StatusField,custom.OwnFields,forms.ModelForm):
     class Meta:
         model = Task
         fields = ["title","type","description","status","priority","assignee","parent","points","due","labels","customer","customer_email"]
@@ -30,6 +31,7 @@ class TaskForm(StatusField,forms.ModelForm):
         super().__init__(*args,**kwargs)
         self.fields["assignee"].queryset = people(project)
         self.offer_columns(project,self.instance)
+        self.add_own(project,self.instance)
         for name in (("type","parent","points") if project.desk else ("customer","customer_email")): del self.fields[name]
         if not project.desk:
             self.fields["type"].required = False
@@ -42,6 +44,7 @@ class TaskForm(StatusField,forms.ModelForm):
         if "parent" in self.fields and "type" in data:
             problem = misplaced(self.instance,data["type"],data.get("parent"))
             if problem: self.add_error("parent",problem)
+        self.keep_own()
         return data
 def people(project):
     return get_user_model().objects.filter(membership__space=project.space_id,is_active=True).order_by("username")
@@ -88,13 +91,17 @@ def board(request,pk):
     if chosen["priority"] in ("low","normal","high"): items=items.filter(priority=chosen["priority"])
     if chosen["due"]=="late": items=items.filter(due__lt=timezone.localdate()).exclude(status="done")
     elif chosen["due"]=="week": items=items.filter(due__range=(timezone.localdate(),timezone.localdate()+timedelta(days=7)))
+    # The project's own fields with a fixed list of answers filter too.
+    own=[(f,custom.choices(f),request.GET.get(f.key,"").strip()) for f in project.custom_fields.all() if f.kind in ("choice","check")]
+    for field,offered,value in own:
+        if value in dict(offered): items=items.filter(**{f"custom__{field.key}":value=="yes" if field.kind=="check" else value})
     items=list(items)
     # Labels are comma-separated text, so a whole-label match is made here.
     if chosen["label"]: items=[t for t in items if chosen["label"].lower() in [l.lower() for l in split_labels(t.labels)]]
     kept=request.GET.copy()
     kept.pop("view",None)
     return render(request,"board.html",{"project":project,"columns":[(c,c.name,[t for t in items if t.place.key==c.key and t.type!="epic"]) for c in project.board_columns],"sprint":sprint,"in_sprint":in_sprint,"types":Task.TYPES[:-1],"epics":project.task_set.filter(type="epic").order_by("title"),"write":writable(request.user,project),"items":items,
-        "chosen":chosen,"filtered":any(chosen.values()),"filters_open":any(v for k,v in chosen.items() if k!="q"),**filters.context(request,project),"labels":labels,"people":people(project).exclude(pk=request.user.pk),"priorities":[("high","High"),("normal","Normal"),("low","Low")],
+        "chosen":chosen,"own_filters":own,"filtered":any(chosen.values()) or any(v for _,_,v in own),"filters_open":any(v for k,v in chosen.items() if k!="q") or any(v for _,_,v in own),**filters.context(request,project),"labels":labels,"people":people(project).exclude(pk=request.user.pk),"priorities":[("high","High"),("normal","Normal"),("low","Low")],
         "kept":kept.urlencode(),"query_string":request.GET.urlencode(),"list_view":request.GET.get("view")=="list"})
 def split_labels(text):
     return [label.strip() for label in text.split(",") if label.strip()]
@@ -317,7 +324,9 @@ class SiteConfigurationForm(forms.ModelForm):
     timezone = forms.ChoiceField(choices=[(z,z) for z in sorted(available_timezones())])
     class Meta:
         model = SiteConfiguration
-        fields = ("name","organization","timezone","contact_email")
+        fields = ("name","organization","timezone","contact_email","private_webhooks")
+        labels = {"private_webhooks":"Let connected apps be on this server's own network"}
+        help_texts = {"private_webhooks":"Only needed when an app such as Paperclip runs on the same computer or network. Workspace owners can then send change messages to addresses there."}
 
 @login_required
 def configuration(request):
@@ -325,6 +334,8 @@ def configuration(request):
         return HttpResponseForbidden()
     config,_ = SiteConfiguration.objects.get_or_create(pk=1)
     form = SiteConfigurationForm(request.POST or None,instance=config)
+    from django.conf import settings
+    if settings.HOSTED: del form.fields["private_webhooks"]
     if request.method == "POST" and form.is_valid():
         form.save()
         return redirect("configuration")

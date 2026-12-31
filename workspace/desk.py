@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
-from . import files
+from . import custom, files
 from .models import Attachment, Comment, Project, SavedReply, Task, TaskEvent
 from .views import projects, writable
 
@@ -74,6 +74,11 @@ class RequestForm(forms.Form):
     priority=forms.ChoiceField(label="How urgent is it?",choices=[("normal","I can keep working"),("high","I can't work"),("low","It can wait")])
     # People don't see this field, but programs that fill in every field do.
     website=forms.CharField(required=False)
+    def __init__(self,*args,project,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.own=[f for f in project.custom_fields.all() if f.ask]
+        for field in self.own: self.fields[field.key]=custom.form_field(field,field.ask=="required")
+        self.order_fields(["customer","customer_email","title","description",*(f.key for f in self.own),"priority"])
 
 def team(project):
     return list(get_user_model().objects.filter(membership__space=project.space_id,membership__role__in=("owner","admin","member"),is_active=True))
@@ -105,7 +110,7 @@ def portal(request,code):
     q=request.GET.get("q","").strip()[:200]
     found=articles(project)
     context={"desk":project,"query":q,"has_articles":found.exists(),"articles":found.filter(Q(title__icontains=q)|Q(body__icontains=q)).order_by("title","pk").only("pk","title")[:50]}
-    form=RequestForm(request.POST or None)
+    form=RequestForm(request.POST or None,project=project)
     if request.method=="POST" and form.is_valid():
         data=form.cleaned_data
         if data.pop("website"): return render(request,"help_form.html",{"desk":project,"sent":True})
@@ -116,13 +121,16 @@ def portal(request,code):
 def receive(request,project,data,form,context):
     from .work import notify
     uploads=request.FILES.getlist("files")
+    own={f:custom.to_keep(f,data.pop(f.key)) for f in form.own}
     with transaction.atomic():
         files.reserve(project,uploads,customer=True)
         Project.objects.select_for_update().get(pk=project.pk)
         if project.task_set.filter(reporter=None,created__gt=timezone.now()-timedelta(hours=1)).count()>=HOURLY_REQUESTS:
             form.add_error(None,"There are too many new requests right now. Please try again in an hour.")
             return render(request,"help_form.html",{**context,"form":form},status=429)
-        task=Task.objects.create(project=project,**data)
+        task=Task(project=project,**data)
+        custom.put(task,own)
+        task.save()
         files.attach(uploads,task)
         TaskEvent.objects.create(task=task,action="Sent through the request form")
         notify(team(project),None,f"New request {task.label} {task.title}",task)
@@ -146,6 +154,7 @@ def track(request,code):
     if request.method=="POST":
         body=request.POST.get("body","").strip()
         if not open_: return HttpResponseForbidden()
+        if "rating" in request.POST: return rate(task,request)
         uploads=request.FILES.getlist("files")
         if not (body or uploads) or len(body)>20000: messages.error(request,"Write a message of up to 20,000 characters.")
         else:
@@ -154,8 +163,28 @@ def track(request,code):
                 messages.error(request,str(problem))
                 typed=body
         if not typed: return redirect("help_track",code=code)
-    return render(request,"help_track.html",{"desk":task.project,"request_item":task,"typed":typed,"files":task.files.filter(comment=None).defer("data").order_by("pk"),
+    return render(request,"help_track.html",{"desk":task.project,"request_item":task,"typed":typed,"ratings":Task.RATINGS,"answers":custom.shown(task,lambda field:field.ask),"files":task.files.filter(comment=None).defer("data").order_by("pk"),
         "comments":task.comments.filter(public=True).select_related("author").prefetch_related(Prefetch("files",Attachment.objects.defer("data").order_by("pk"))),"open":open_,"new":"new" in request.GET})
+
+def rate(task,request):
+    """The customer says how it went. They can change it while the request is resolved."""
+    from .work import notify
+    back=redirect(reverse("help_track",args=[task.track])+"#rating")
+    rating,note=request.POST["rating"],request.POST.get("note","").strip()[:2000]
+    if rating not in dict(Task.RATINGS):
+        messages.error(request,"Choose Good or Not good.")
+        return back
+    with transaction.atomic():
+        task=Task.objects.select_for_update(of=("self",)).select_related("project__space","assignee").get(pk=task.pk)
+        if task.status!="done": messages.error(request,"You can rate this once it is resolved.")
+        elif task.events.filter(action__startswith="Rated ",created__gt=timezone.now()-timedelta(hours=1)).count()>=5: messages.error(request,"You changed this a few times already. Please wait a little.")
+        elif (rating,note)!=(task.rating,task.rating_note):
+            task.rating,task.rating_note,task.rated=rating,note,timezone.now()
+            task.save(update_fields=["rating","rating_note","rated","updated"])
+            name=task.get_rating_display()
+            TaskEvent.objects.create(task=task,action=f"Rated {name} by the customer")
+            notify([task.assignee] if task.assignee else team(task.project),None,f"{task.customer or 'The customer'} rated {task.label} {name}",task)
+    return back
 
 def answer(task,body,uploads,request):
     from .work import notify
