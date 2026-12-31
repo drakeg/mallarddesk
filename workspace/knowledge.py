@@ -276,11 +276,11 @@ def api(request,pk,page_id=None):
         return token
     if not token: return error("Unauthorized",401)
     project=Project.objects.filter(pk=pk,space=token.space).first()
-    if not project: return error("Project not found",404)
+    if not project: return error("Task not found. List the workspace's projects to find its number.",404)
     if request.method=="GET":
         if page_id:
             page=project.pages.filter(pk=page_id).first()
-            return JsonResponse({"item":serialize(page)}) if page else error("Page not found",404)
+            return JsonResponse({"item":serialize(page)}) if page else error("Task not found. List the project's pages to find its number.",404)
         try:
             after=int(request.GET.get("after",0))
             if after<0: raise ValueError()
@@ -296,7 +296,7 @@ def api(request,pk,page_id=None):
     with transaction.atomic():
         lock(project)
         page=project.pages.select_for_update().filter(pk=page_id).first() if page_id else KnowledgePage(project=project)
-        if not page: return error("Page not found",404)
+        if not page: return error("Task not found. List the project's pages to find its number.",404)
         if page.archived: return error("This page is archived",403)
         if page_id and data.get("version")!=page.version: return error("Version conflict",409)
         title=data.get("title",page.title)
