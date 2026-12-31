@@ -1,6 +1,6 @@
 {% load static %}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{% block title %}{% if project.pk %}{{ project.name }} · {% elif space.pk %}{{ space.name }} · {% endif %}{% endblock %}{{ site_config.name|default:"MallardDesk" }} – Projects, help desk and docs</title><meta name="description" content="MallardDesk keeps projects, tasks and documentation in one workspace."><link rel="icon" href="{% static 'favicon.svg' %}" type="image/svg+xml"><link rel="stylesheet" href="{% static 'app.css' %}"></head>
-<body class="{% if user.is_authenticated %}signed-in{% else %}guest{% endif %}">
+<body class="{% if user.is_authenticated %}signed-in{% else %}guest{% endif %}"{% if mail_due %} data-mail="{% url 'mail_run' %}"{% endif %}>
 <a class="skip" href="#main">Skip to content</a>
 {% if user.is_authenticated %}
 <header class="bar"><a class="brand" href="/"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="4.5" height="16" rx="1"/><rect x="10" y="4" width="4.5" height="10" rx="1"/><rect x="16" y="4" width="4.5" height="13" rx="1"/></svg><span>{{ site_config.name|default:"MallardDesk" }}</span></a>

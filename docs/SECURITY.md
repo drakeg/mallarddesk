@@ -21,3 +21,9 @@ Webhooks: only owners, admins and connected apps can set an address. It must be 
 Ratings: whoever has a request's private link can rate it, once it is resolved, at most five changes an hour.
 
 Own fields: customers see only fields marked for the request form, and their own answers to them.
+
+Email: only owners and admins of a workspace can set up a mailbox, and only on a help desk. Connections are always encrypted with a checked certificate, go to public addresses on the usual mail ports only, and use the address that was checked, as with webhooks. A self-hosted operator can allow the server's own network under Settings. The mailbox password is encrypted with a key made from SECRET_KEY, is never shown again, and has to be typed again when the server or user name changes, so nobody can have it sent to a server of their own. Whoever has both the database and SECRET_KEY can read it. Use an app password, which can be withdrawn by itself.
+
+A sender's address in an email can be made up, so it opens nothing: replies always go to the address on the request, and no email shows earlier messages. An answer is matched by the random ID of the message it answers, or by its number when it also comes from the request's own address. An answer from any other address names that address. The confirmation for the request form repeats nothing that was typed there, and one address gets at most three confirmations an hour. One sender can open ten requests an hour, and a help desk takes forty; more wait in the mailbox. Bounces, automatic answers and newsletters never become requests. Files from email have the same limits as files from the form and are not scanned for malware; only the provider's own filter has seen them.
+
+`/mail/run/` is open to anyone: it only does what is due, at most every two minutes for each mailbox, and answers nothing. Previews of a hosted site never send or read mail, because they may hold a copy of the live data.

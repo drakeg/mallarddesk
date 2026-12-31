@@ -8,6 +8,8 @@ Workspace owners/admins visit `/spaces/<id>/integrations/`, create a scoped bear
 
 ## HTTP contract
 
+Every call, with its fields and an example, is at `/api/` in the app. The same description as an OpenAPI 3.1 file is at `/api/v1/openapi.json`.
+
 All JSON. Clients pass `Authorization: Bearer <token>`. API version is indicated in the path and payload. `GET /api/v1/tasks/` requires `tasks:read`, returns up to 100 items in ID order. `POST /api/v1/tasks/` requires `tasks:write`, payload `project_id`, `title`, optional `description`, `status`, `priority` and `reference`. Task creation can bind `reference: {"provider":"paperclip","external_id":"job-123","url":"https://..."}`; repeat submissions with same project/provider/external_id return the existing task (`replayed: true`) rather than duplicate it. `GET /api/v1/tasks/<id>/` requires read; `PATCH` requires write and supports status, title, description and priority. Status choices: backlog, todo, doing, done. Client identifiers are strings, opaque and scoped to the connected workspace. Errors use `{"error":"..."}` with 400/401/404. Each mutation produces a local task event. Independent systems should store MallardDesk's returned task ID and reference, not treat IDs as globally shared.
 
 ## Paperclip ownership and proposed sync
@@ -35,7 +37,7 @@ These tokens renew for 90 days each time they are used. `DELETE /api/v1/connect/
 
 `GET /api/v1/tasks/` also takes `provider`, `external_id` and `updated_since` (ISO 8601 with an offset, inclusive), so an app can ask only for linked tasks that changed.
 
-The MallardDesk app for Paperclip uses these to keep a linked task and ticket open or closed together. MallardDesk makes no outgoing calls except to webhooks that a workspace has set up.
+The MallardDesk app for Paperclip uses these to keep a linked task and ticket open or closed together. MallardDesk makes no outgoing calls except to webhooks and mailboxes that a workspace has set up.
 
 ## Projects
 `GET /api/v1/projects/` (`tasks:read`) returns up to 100 projects in ID order with the workspace name, task counts by status and the number of documentation pages. It takes `after` and returns `next_after`. `POST /api/v1/projects/` (`projects:write`) takes only `name`. Sending the same name again returns the existing project with `replayed: true`.
@@ -49,8 +51,16 @@ Projects also return `key` and `kind` (`work` or `desk`). Each project also list
 - `points`: a whole number from 0 to 999, or null.
 - `parent_id`: the ID of a task in the same project, or null. Stories, tasks and bugs go in an epic; a subtask needs a story, task or bug. Moving a subtask takes it to its parent's sprint, and an epic leaves its sprint.
 - `fields`: the project's own fields by name, such as `{"Browser": "Safari", "Paid": true}`. Names ignore case. Numbers and yes-or-no values are JSON numbers and booleans, dates are `2027-01-04`, and null clears a field. Fields you leave out keep their value.
+- `sprint_id`: a sprint of the same project that isn't completed, or null for the backlog. Epics have no sprint, and a subtask goes with its parent.
 
-In a help desk project a task is always a request, so type, points and parent are refused. A wrong value returns 400 and changes nothing.
+In a help desk project a task is always a request, so type, points, parent and sprint are refused. A wrong value returns 400 and changes nothing.
+
+## Sprints
+`GET /api/v1/projects/<id>/sprints/` (`tasks:read`) lists sprints and takes `state` and `after`. `POST` (`tasks:write`) plans one with `name`, `starts`, `ends` and optionally `goal`; the same name and dates again return the first one with `replayed: true`.
+
+`PATCH /api/v1/projects/<id>/sprints/<id>/` changes those fields, or the `state`: `active` starts a sprint and `closed` completes it. One sprint runs at a time. Completing takes an optional `next_sprint_id`, a planned sprint that gets the unfinished work; otherwise it returns to the backlog. A completed sprint can't be changed (409), and asking for the state it already has changes nothing.
+
+`GET /api/v1/tasks/?sprint_id=<id>` lists the work in a sprint, and `sprint_id=none` the work without one.
 
 ## Comments
 `GET /api/v1/tasks/<id>/comments/` (`tasks:read`) returns up to 100 comments, oldest first, with `after` and `next_after`. `POST` (`tasks:write`) takes `body`, and optionally:
@@ -70,9 +80,10 @@ Each message is a `POST` with `{"version": "1", "workspace_id": "…", "events":
 | `task.created`, `task.updated` | `task_id`, `project_id`, `key`, `status`, `references` |
 | `comment.created` | `comment_id`, `task_id` or `page_id`, `project_id`, `public`, `from_customer` |
 | `page.created`, `page.updated` | `page_id`, `project_id`, `version`, `archived` |
+| `sprint.created`, `sprint.updated` | `sprint_id`, `project_id`, `state` |
 | `ping` | nothing more |
 
-Every event has an `id`, `type` and `at`. A message says what changed, never the words in it: read the rest through the API. An app only hears of what it may read (`tasks:read` or `knowledge:read`), and never of changes it made itself.
+Every event has an `id`, `type` and `at`. New types can be added, so ignore those you don't know. A message says what changed, never the words in it: read the rest through the API. An app only hears of what it may read (`tasks:read` or `knowledge:read`), and never of changes it made itself.
 
 **Checking a message.** The `MallardDesk-Signature` header is `t=<unix time>,v1=<hex>`, where the hex is HMAC-SHA256 of `<unix time>.<raw body>` with the secret. Compare in constant time and refuse times more than five minutes off.
 

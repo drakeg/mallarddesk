@@ -32,8 +32,8 @@ Acceptance: plan backlog, run sprint, close with unfinished work carried over; r
 ## Help desk
 Goal: a team answers customers in the same app that holds its projects and documentation.
 - HD-601 (done): help desk projects, queues, a request form without an account, a private page for each request, internal notes, first-reply and solution targets that pause while waiting.
-- HD-602: public help articles, saved replies, files on requests, satisfaction, reports.
-- HD-603: requests by email.
+- HD-602 (done): public help articles, saved replies, files on requests, satisfaction, reports.
+- HD-603 (done): requests, replies and confirmations by email.
 Acceptance: a customer sends, follows and reopens a request without an account, and never sees internal notes, members or other requests.
 
 ## Sprint 4 — Collaboration and integration
@@ -74,6 +74,8 @@ Linked tasks increment: link, unlink and changed-task API calls, and Paperclip t
 
 Planning increment: browser sprint creation, dated goals, backlog assignment, start/close lifecycle and unfinished-task carryover. Remaining: planning API, estimates, dependencies, sprint reports and browser verification.
 
-Ratings, own fields and webhooks increment: customers rate resolved requests, projects have fields of their own, connected apps get signed messages when something changes and can set types, points, parents, own fields and comments through the API. Browser checks and a PostgreSQL run are part of CI. Remaining: email, OpenAPI, a planning API for sprints.
+Ratings, own fields and webhooks increment: customers rate resolved requests, projects have fields of their own, connected apps get signed messages when something changes and can set types, points, parents, own fields and comments through the API. Browser checks and a PostgreSQL run are part of CI. Remaining: audit records.
 
 Reports and help center increment: sprint burndown, velocity with a forecast for the backlog, help desk numbers, board columns a team names itself, saved and shared filters, public help articles, saved replies, and files on tasks and requests. Checked on PostgreSQL with data from the previous release, and in a browser on desktop and phone sizes. Database, database user and signing key now carry the present name, with an automatic upgrade. Remaining: email.
+
+Email and API increment: a help desk takes requests and answers by email through any mailbox with IMAP and SMTP, without a paid service or a worker. Apps can plan, start and complete sprints. Every API call is documented in the app and as an OpenAPI file, and a test holds the two against the real answers. Checked with real mail servers on PostgreSQL, on data from the live release. Remaining: notifications by email, password reset by email, audit records.

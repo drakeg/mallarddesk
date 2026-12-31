@@ -3,10 +3,12 @@
 Set SCREENSHOTS to a folder to keep a picture of each page, on a desktop and a phone size.
 """
 import os
+from datetime import timedelta
 from pathlib import Path
+from django.utils import timezone
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from playwright.sync_api import expect, sync_playwright
-from workspace.models import CustomField, Installation, KnowledgePage, Membership, Project, Space, Sprint, Task
+from workspace.models import Comment, CustomField, Installation, KnowledgePage, Mail, Mailbox, Membership, Project, Space, Sprint, Task
 
 # Playwright runs an event loop in this thread, which Django would otherwise take for asynchronous code.
 os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"]="true"
@@ -123,6 +125,35 @@ class BrowserChecks(StaticLiveServerTestCase):
         page.reload()
         expect(page.locator(".fields .rating")).to_have_text("Not good")
 
+    def test_setting_up_email(self):
+        desk=Project.objects.create(space=self.set_up(),name="Customer Support",kind="desk")
+        page=self.page
+        page.goto(f"/projects/{desk.pk}/settings/")
+        page.get_by_role("link",name="Set up email").click()
+        page.get_by_label("Address that customers write to").fill("help@example.com")
+        page.get_by_label("App password").fill("abcd efgh")
+        self.look(page,"email-new","desktop")
+        page.get_by_label("Where the mailbox is").select_option("other")
+        page.get_by_text("More options").click()
+        # Refused without a connection, because it is this computer's own network.
+        page.get_by_label("SMTP server").fill("127.0.0.1")
+        page.get_by_label("IMAP server").fill("127.0.0.1")
+        page.get_by_role("button",name="Test and turn on").click()
+        expect(page.get_by_role("alert")).to_contain_text("private network")
+        expect(page.get_by_label("SMTP server")).to_be_visible()
+        page.set_viewport_size(SIZES["phone"])
+        self.look(page,"email-refused","phone")
+        self.assertFalse(Mailbox.objects.exists())
+
+    def test_api_page(self):
+        self.set_up()
+        self.page.goto("/api/")
+        self.page.get_by_text("Change, start or complete a sprint").click()
+        expect(self.page.get_by_text("next_sprint_id",exact=True).first).to_be_visible()
+        for size,shape in SIZES.items():
+            self.page.set_viewport_size(shape)
+            self.look(self.page,"api-open",size)
+
     def test_every_page_on_both_sizes(self):
         space=self.set_up()
         work=Project.objects.create(space=space,name="Campground App")
@@ -140,10 +171,15 @@ class BrowserChecks(StaticLiveServerTestCase):
         Task.objects.filter(rating="good").update(rated=request.created)
         Task.objects.filter(rating="bad").update(rated=request.created)
         Task.objects.create(project=desk,title="Can I change my dates?",customer="Ana Cole",customer_email="ana@example.com")
+        # The mailbox comes last, so that nothing waits and no page tries to reach a mail server.
+        for n,(body,public,theirs,kind,ended) in enumerate((("The code from my email doesn't open it.",True,True,"in",False),("Please try 4711.",True,False,"reply",False),("Did that work?",True,False,"reply",True))):
+            said=Comment.objects.create(task=request,body=body,public=public,from_customer=theirs,author=None if theirs else user)
+            Mail.objects.create(project=desk,task=request,comment=said,kind=kind,message_id=f"<{n}@example.com>",sent=request.created,ended=ended,problem="The mail server said: No such user" if ended else "")
+        Mailbox.objects.create(project=desk,provider="gmail",address="help@example.com",username="help@example.com",password="x",smtp_host="smtp.gmail.com",imap_host="imap.gmail.com",site="http://localhost",checked=timezone.now(),busy=timezone.now()+timedelta(hours=1))
         doc=KnowledgePage.objects.create(project=desk,title="Gate codes",body="Your code is on your **receipt**.",public=True)
         space.webhooks.create(url="https://paperclip.example.com/api/plugins/madmallard.mallarddesk/webhooks/changes",secret="x"*40,problem="It didn't answer within 3 seconds.",failing=request.created,retry_at=request.created)
         space.webhooks.create(url="https://example.com/changes",secret="x"*40,delivered=request.created)
-        pages={"overview":"/","workspace":f"/spaces/{space.pk}/","apps":f"/spaces/{space.pk}/integrations/","site-settings":"/settings/"}
+        pages={"overview":"/","workspace":f"/spaces/{space.pk}/","apps":f"/spaces/{space.pk}/integrations/","site-settings":"/settings/","api":"/api/","email":f"/projects/{desk.pk}/email/"}
         for name,p in (("work",work),("desk",desk)): pages|={f"{name}-board":f"/projects/{p.pk}/?view=board",f"{name}-settings":f"/projects/{p.pk}/settings/",f"{name}-reports":f"/projects/{p.pk}/reports/",f"{name}-new":f"/projects/{p.pk}/new/",f"{name}-docs":f"/projects/{p.pk}/knowledge/"}
         pages|={"work-filters":f"/projects/{work.pk}/?{fields[work]['Rig']}=Trailer","backlog":f"/projects/{work.pk}/planning/","task":f"/projects/{work.pk}/tasks/{task.pk}/","desk-queue":f"/projects/{desk.pk}/","desk-resolved":f"/projects/{desk.pk}/?queue=resolved","request":f"/projects/{desk.pk}/tasks/{request.pk}/","doc":f"/projects/{desk.pk}/knowledge/{doc.pk}/","help":"/help/front-desk/","help-request":f"/help/request/{request.track}/","help-article":f"/help/front-desk/articles/{doc.pk}/"}
         for size,shape in SIZES.items():

@@ -66,14 +66,14 @@ def detail(request,pk,task_id):
     kept=Prefetch("files",Attachment.objects.defer("data").order_by("pk"))
     return render(request,"task.html",{"project":project,"task":task,"write":write,"description":markdown(task.description,project),
         "children":children,"children_done":sum(c.status=="done" for c in children),"links":links,"link_kinds":TaskLink.KINDS,
-        "comments":[(c,markdown(c.body,project)) for c in task.comments.select_related("author").prefetch_related(kept)],"files":task.files.filter(comment=None).defer("data"),
+        "comments":[(c,markdown(c.body,project)) for c in task.comments.select_related("author").prefetch_related(kept,"mails")],"files":task.files.filter(comment=None).defer("data"),
         "own_fields":[(f,custom.in_words(f,v),own_widget(f,v)) for f,v in custom.rows(task)],
         "typed":request.session.pop("unsent",{}).get(str(task.pk),"") if write and "unsent" in request.session else "","inserts":inserts(request,task) if write and project.desk else {},"people":people(project) if write else [],
         "parents":project.task_set.filter(type="epic").exclude(pk=task.pk).order_by("title") if task.type not in ("epic","subtask") else [],
         "sprints":project.sprints.exclude(state="closed").order_by("starts"),"linked_pages":linked,"mentions":[p for p in pages_naming_task(task) if p not in linked],
         "other_pages":project.pages.filter(archived__isnull=True).exclude(tasks=task).order_by("title","pk").only("pk","title") if write else [],
         "track_url":request.build_absolute_uri(reverse("help_track",args=[task.track])) if task.track and write else "",
-        "manages":Membership.objects.filter(user=request.user,space=project.space_id,role__in=("owner","admin")).exists()})
+        "mailbox":project.desk and hasattr(project,"mailbox"),"manages":Membership.objects.filter(user=request.user,space=project.space_id,role__in=("owner","admin")).exists()})
 
 class FieldsForm(StatusField,custom.OwnFields,forms.ModelForm):
     """The side panel. Each change sends only its own field."""

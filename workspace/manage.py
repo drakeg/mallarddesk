@@ -31,7 +31,7 @@ def project_settings(request,pk):
         messages.success(request,"Saved.")
         return redirect("project_settings",pk=pk)
     project.name=name
-    return render(request,"project_settings.html",{"project":project,"form":form,"columns":[(i,c) for i,c in enumerate(project.board_columns)],"own_columns":project.columns.exists(),"fields":[(i,f,", ".join(f.options)) for i,f in enumerate(project.custom_fields.all())],"field_kinds":CustomField.KINDS,"asks":CustomField.ASK,"kinds":Task.DESK_STATES if project.desk else Task.STATES,"targets_form":TargetsForm(project=project) if project.desk else None,"portal_url":request.build_absolute_uri(reverse("help",args=[project.portal])) if project.portal else ""})
+    return render(request,"project_settings.html",{"project":project,"form":form,"columns":[(i,c) for i,c in enumerate(project.board_columns)],"own_columns":project.columns.exists(),"fields":[(i,f,", ".join(f.options)) for i,f in enumerate(project.custom_fields.all())],"field_kinds":CustomField.KINDS,"asks":CustomField.ASK,"kinds":Task.DESK_STATES if project.desk else Task.STATES,"mailbox":project.desk and getattr(project,"mailbox",None),"targets_form":TargetsForm(project=project) if project.desk else None,"portal_url":request.build_absolute_uri(reverse("help",args=[project.portal])) if project.portal else ""})
 
 @login_required
 @require_POST

@@ -35,7 +35,8 @@ def queue(request,project):
     q=request.GET.get("q","").strip()
     if q: items=items.filter(Q(title__icontains=q)|Q(description__icontains=q)|Q(customer__icontains=q)|Q(customer_email__icontains=q)|Q(comments__body__icontains=q)).distinct()
     from . import filters
-    return render(request,"desk.html",{**filters.context(request,project),"project":project,"write":writable(request.user,project),"queues":[(k,name,found.count()) for k,name,found in queues],"chosen":chosen,"query":q,
+    from .mail import Mailbox
+    return render(request,"desk.html",{"mailbox":Mailbox.objects.filter(project=project).first(),**filters.context(request,project),"project":project,"write":writable(request.user,project),"queues":[(k,name,found.count()) for k,name,found in queues],"chosen":chosen,"query":q,
         "items":items.order_by("-completed" if chosen=="resolved" else "resolve_due","pk")[:200]})
 
 class TargetsForm(forms.Form):
@@ -119,6 +120,7 @@ def portal(request,code):
     return render(request,"help_form.html",{**context,"form":form})
 
 def receive(request,project,data,form,context):
+    from .mail import queue
     from .work import notify
     uploads=request.FILES.getlist("files")
     own={f:custom.to_keep(f,data.pop(f.key)) for f in form.own}
@@ -133,6 +135,7 @@ def receive(request,project,data,form,context):
         task.save()
         files.attach(uploads,task)
         TaskEvent.objects.create(task=task,action="Sent through the request form")
+        queue(task,"received")
         notify(team(project),None,f"New request {task.label} {task.title}",task)
     return redirect(reverse("help_track",args=[task.track])+"?new=1")
 
@@ -186,8 +189,23 @@ def rate(task,request):
             notify([task.assignee] if task.assignee else team(task.project),None,f"{task.customer or 'The customer'} rated {task.label} {name}",task)
     return back
 
-def answer(task,body,uploads,request):
+def hear(task,body,uploads):
+    """Adds what the customer wrote, on their page or by email. The task is locked and the files are checked."""
     from .work import notify
+    said=Comment.objects.create(task=task,body=body,public=True,from_customer=True)
+    files.attach(uploads,task,said)
+    if task.waiting:
+        # Time spent waiting for the customer doesn't count against the team.
+        if task.resolve_due: task.resolve_due+=timezone.now()-task.waiting
+        task.waiting=None
+    if task.status=="done":
+        task.status="todo"
+        TaskEvent.objects.create(task=task,action="Opened again by the customer")
+    task.save()
+    notify([task.assignee] if task.assignee else team(task.project),None,f"{task.customer or 'The customer'} replied on {task.label} {task.title}",task)
+    return said
+
+def answer(task,body,uploads,request):
     code=task.track
     with transaction.atomic():
         files.reserve(task.project,uploads,customer=True)
@@ -195,16 +213,7 @@ def answer(task,body,uploads,request):
         if task.comments.filter(from_customer=True,created__gt=timezone.now()-timedelta(hours=1)).count()>=HOURLY_REPLIES:
             messages.error(request,"That's a lot of messages in one hour. Please wait a little.")
             return redirect("help_track",code=code)
-        files.attach(uploads,task,Comment.objects.create(task=task,body=body,public=True,from_customer=True))
-        if task.waiting:
-            # Time spent waiting for the customer doesn't count against the team.
-            if task.resolve_due: task.resolve_due+=timezone.now()-task.waiting
-            task.waiting=None
-        if task.status=="done":
-            task.status="todo"
-            TaskEvent.objects.create(task=task,action="Opened again by the customer")
-        task.save()
-        notify([task.assignee] if task.assignee else team(task.project),None,f"{task.customer or 'The customer'} replied on {task.label} {task.title}",task)
+        hear(task,body,uploads)
     return redirect("help_track",code=code)
 
 class ReplyForm(forms.ModelForm):

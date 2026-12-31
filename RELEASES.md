@@ -86,3 +86,12 @@ Unreleased: reports (sprint burndown, velocity and a backlog forecast; help desk
 Unreleased, names: the default database and database user are now `mallarddesk`. A Docker installation with the older defaults is renamed by itself at its next start, before migrations; nothing in it changes. See docs/OPERATIONS.md for other set-ups and for going back. The signing key made from the database password has a new text, and the older key still opens what it signed, so nobody is signed out.
 
 Unreleased: satisfaction ratings on resolved requests, with a share of satisfied customers in Reports; fields of a project's own (text, number, date, choice, yes or no), which can filter the board and appear on the request form; signed webhooks for tasks, comments and pages; and an API for a task's type, points, parent, own fields and comments. Migration 0017 only adds tables and columns, and the previous release keeps working while it is applied. CI now also runs the tests on PostgreSQL 17 and the main workflows in a browser on desktop and phone sizes.
+
+Unreleased: help desk email, sprints in the API, and API documentation.
+- A help desk can use a mailbox the team already has. New messages become requests, answers land on their request, files come along, and replies go out from the same address. Customers get a confirmation, and optionally a message when their request is resolved. Each reply shows whether it was emailed, is waiting or was not delivered.
+- Nothing in the mailbox is deleted, moved or marked as read. Automatic answers and newsletters are ignored, and floods are limited.
+- API: list, plan, change, start and complete sprints, and put tasks in them with `sprint_id`. Webhooks add `sprint.created` and `sprint.updated`.
+- API documentation at `/api/`, with an OpenAPI 3.1 file at `/api/v1/openapi.json`.
+- Docker Compose runs a second small container, `mail`, that checks mailboxes every minute.
+- New dependency: `cryptography`, which encrypts mailbox passwords.
+- Migration 0018 only adds two tables. The previous release keeps working on the upgraded database.

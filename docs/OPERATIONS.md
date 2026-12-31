@@ -29,3 +29,14 @@ New installations use the database and user `mallarddesk`. Installations from be
 - **You set DB_NAME or DB_USER yourself, or the database is Neon through Vercel:** nothing changes.
 - **DB_HOST is set without DB_NAME, outside Docker:** the default used to be `workstead`. Set `DB_NAME=workstead` to keep using it, or run `python upgrade_names.py` once.
 - **Going back to an earlier release after the rename:** start it with `DB_NAME=mallarddesk` and `DB_USER=mallarddesk`.
+
+## Help desk email
+Under a help desk's Settings, choose Set up email. Any mailbox with IMAP and SMTP works, and nothing has to be paid for. A mailbox of its own is best. To share one, use an address such as you+support@gmail.com and fill in the real user name under More options; then only mail to that address becomes a request.
+
+- **Gmail:** turn on 2-Step Verification, then make an app password at https://myaccount.google.com/apppasswords.
+- **When it is checked:** at most every two minutes, whenever someone opens a page or a connected app makes a call. Replies go out right after the page has loaded.
+- **At night on Vercel:** let a free uptime monitor or scheduler open `https://<your site>/mail/run/` every 10 minutes. Each run wakes the database, and Neon's free plan has a monthly limit on active hours, so don't make it much more often.
+- **Docker Compose:** the `mail` container checks every minute. Elsewhere, run `python manage.py run_mail` from a scheduler, or with `--every 60` as a service. It needs the same DB_* and SECRET_KEY as the site.
+- **Changing SECRET_KEY, or the database password where the key comes from it:** saved mailbox passwords can't be read any more. The mailbox page says so; type the password again.
+- **Links in emails** lead to the address that was open when the mailbox was saved. Save it again after moving to another domain.
+- **What was left out** of a request, such as files that are too large, is still in the mailbox.

@@ -49,3 +49,8 @@ urlpatterns += [path("projects/<int:pk>/reports/",reports.index,name="reports"),
 from workspace import custom, webhooks
 urlpatterns += [path("projects/<int:pk>/fields/",custom.save,name="custom_fields"),path("spaces/<int:space_id>/webhooks/",webhooks.change,name="webhooks")]
 urlpatterns += [path("api/v1/webhook/",webhooks.api),path("api/v1/tasks/<int:task_id>/comments/",ecosystem.comments_api)]
+
+from workspace import apidocs, mail
+urlpatterns += [path("projects/<int:pk>/email/",mail.mailbox,name="mailbox"),path("projects/<int:pk>/email/check/",mail.check,name="mail_check"),path("mail/run/",mail.run_now,name="mail_run")]
+urlpatterns += [path("api/v1/projects/<int:pk>/sprints/",planning.sprints_api),path("api/v1/projects/<int:pk>/sprints/<int:sprint_id>/",planning.sprint_api)]
+urlpatterns += [path("api/",apidocs.page,name="api_docs"),path("api/v1/openapi.json",apidocs.document,name="openapi")]

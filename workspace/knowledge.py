@@ -18,7 +18,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from . import files, starters
 from .models import KnowledgePage, KnowledgeRevision, Membership, Project, TaskEvent
 from .views import projects, writable
-from .ecosystem import ARCHIVED, authenticate, error
+from .ecosystem import ARCHIVED, authenticate, error, whole
 from .markup import pages_naming_page, render as markdown
 
 BODY_LIMIT=100000
@@ -266,11 +266,6 @@ def link(request,pk):
 def serialize(page):
     return {"id":str(page.pk),"project_id":str(page.project_id),"title":page.title,"body":page.body,"version":page.version,"updated_at":page.updated.isoformat(),
         "parent_id":str(page.parent_id) if page.parent_id else None,"task_ids":sorted((str(t.pk) for t in page.tasks.all()),key=int),"archived":bool(page.archived)}
-
-def whole(value):
-    """An ID sent as a string or a number, or 0."""
-    text=str(value) if isinstance(value,(str,int)) and not isinstance(value,bool) else ""
-    return int(text) if text.isascii() and text.isdecimal() and len(text)<19 else 0
 
 @csrf_exempt
 @require_http_methods(["GET","POST","PATCH"])

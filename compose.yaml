@@ -26,5 +26,19 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  # Keeps help desk email moving while nobody has a page open.
+  mail:
+    build: .
+    command: python manage.py run_mail --every 60
+    environment:
+      DB_HOST: db
+      DB_NAME: ${DB_NAME:-mallarddesk}
+      DB_USER: ${DB_USER:-mallarddesk}
+      DB_PASSWORD: ${DB_PASSWORD:-local-development-only}
+      SECRET_KEY: ${SECRET_KEY:-local-development-only-not-for-production}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
 volumes:
   data:
