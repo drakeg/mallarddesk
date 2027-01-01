@@ -10,7 +10,9 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.urls import reverse
 from .desk import TargetsForm
-from .models import CustomField, Membership, Task
+from . import post
+from .backup import file_name
+from .models import CustomField, MailChoice, Membership, Task
 from .views import ProjectForm, SpaceForm, projects, space_membership
 
 def manages(user,space_id):
@@ -52,7 +54,7 @@ def space_settings(request,pk):
         messages.success(request,"Saved.")
         return redirect("space_settings",pk=pk)
     space.name=name
-    return render(request,"space_settings.html",{"space":space,"membership":membership,"can_manage":True,"form":form})
+    return render(request,"space_settings.html",{"space":space,"membership":membership,"can_manage":True,"form":form,"backup_name":file_name(space),"all_projects":space.project_set.order_by("archived","name")})
 
 @login_required
 @require_POST
@@ -66,6 +68,12 @@ class EmailForm(forms.ModelForm):
     class Meta:
         model=get_user_model()
         fields=["first_name","last_name","email"]
+    current=forms.CharField(label="Your password",required=False,strip=False,help_text="Only needed to change your email address.",widget=forms.PasswordInput(attrs={"autocomplete":"current-password"}))
+    def clean(self):
+        """A new password can be sent to this address, so an open screen alone must not be enough to change it."""
+        data=super().clean()
+        if "email" in self.changed_data and self.instance.has_usable_password() and not self.instance.check_password(data.get("current") or ""): self.add_error("current","Type your password to change your email address.")
+        return data
 
 @login_required
 def account(request):
@@ -75,6 +83,12 @@ def account(request):
     password.fields["new_password1"].help_text="At least 12 characters."
     password.fields["new_password2"].help_text=""
     password.fields["old_password"].widget.attrs.pop("autofocus",None)
+    if request.method=="POST" and request.POST.get("form")=="email":
+        choice=post.ChoiceForm(request.POST)
+        if choice.is_valid():
+            post.choose(request.user,choice.cleaned_data["how"])
+            messages.success(request,"Saved.")
+        return redirect("account")
     form=password if changing else details
     if request.method=="POST" and form.is_valid():
         user=form.save()
@@ -82,4 +96,4 @@ def account(request):
         if changing: update_session_auth_hash(request,user)
         messages.success(request,"Password changed." if changing else "Saved.")
         return redirect("account")
-    return render(request,"account.html",{"details":details,"password":password,"memberships":Membership.objects.filter(user=request.user,space__archived__isnull=True).select_related("space").order_by("space__name")})
+    return render(request,"account.html",{"mail_choice":MailChoice.objects.filter(user=request.user).first(),"choice":post.ChoiceForm(instance=MailChoice.objects.filter(user=request.user).first()) if post.turned_on() else None,"details":details,"password":password,"memberships":Membership.objects.filter(user=request.user,space__archived__isnull=True).select_related("space").order_by("space__name")})

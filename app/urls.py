@@ -2,9 +2,9 @@ from django.contrib import admin
 from django.contrib.auth import views as auth
 from django.urls import path
 from workspace import views
-from workspace import desk, work
+from workspace import desk, post, work
 admin.site.enable_nav_sidebar=False
-urlpatterns=[path("admin/",admin.site.urls),path("login/",auth.LoginView.as_view(template_name="login.html",redirect_authenticated_user=True)),path("logout/",auth.LogoutView.as_view()),path("",views.home,name="home"),path("projects/<int:pk>/",views.board,name="board"),path("projects/<int:pk>/new/",views.edit,name="new"),path("projects/<int:pk>/tasks/<int:task_id>/",work.detail,name="edit"),path("projects/<int:pk>/tasks/<int:task_id>/move/",views.move,name="move")]
+urlpatterns=[path("admin/",admin.site.urls),path("login/",post.SignIn.as_view(),name="login"),path("logout/",auth.LogoutView.as_view()),path("",views.home,name="home"),path("projects/<int:pk>/",views.board,name="board"),path("projects/<int:pk>/new/",views.edit,name="new"),path("projects/<int:pk>/tasks/<int:task_id>/",work.detail,name="edit"),path("projects/<int:pk>/tasks/<int:task_id>/move/",views.move,name="move")]
 
 urlpatterns += [path("spaces/new/",views.space_create,name="space_create"),path("spaces/<int:pk>/",views.space_detail,name="space"),path("spaces/<int:pk>/projects/new/",views.project_create,name="project_create"),path("spaces/<int:pk>/members/add/",views.member_add,name="member_add"),path("spaces/<int:pk>/members/<int:member_id>/remove/",views.member_remove,name="member_remove")]
 urlpatterns += [path("health/",views.health,name="health")]
@@ -54,3 +54,11 @@ from workspace import apidocs, mail
 urlpatterns += [path("projects/<int:pk>/email/",mail.mailbox,name="mailbox"),path("projects/<int:pk>/email/check/",mail.check,name="mail_check"),path("mail/run/",mail.run_now,name="mail_run")]
 urlpatterns += [path("api/v1/projects/<int:pk>/sprints/",planning.sprints_api),path("api/v1/projects/<int:pk>/sprints/<int:sprint_id>/",planning.sprint_api)]
 urlpatterns += [path("api/",apidocs.page,name="api_docs"),path("api/v1/openapi.json",apidocs.document,name="openapi")]
+
+urlpatterns += [path("settings/email/",post.setup,name="site_email"),path("email/stop/<str:code>/",post.stop,name="mail_stop")]
+urlpatterns += [path("password/forgot/",post.forgot,name="password_forgot"),path("password/sent/",post.sent,name="password_sent"),path("password/<uidb64>/<token>/",post.NewPassword.as_view(),name="password_new")]
+
+from workspace import backup, export
+urlpatterns += [path("spaces/<int:pk>/backup/",backup.download,name="backup"),path("restore/",backup.restore,name="restore")]
+urlpatterns += [path("projects/<int:pk>/export/tasks/",export.tasks,name="export_tasks"),path("projects/<int:pk>/export/pages/",export.pages,name="export_pages")]
+urlpatterns += [path("api/v1/members/",ecosystem.members_api)]

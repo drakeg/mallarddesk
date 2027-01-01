@@ -8,7 +8,7 @@ from pathlib import Path
 from django.utils import timezone
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from playwright.sync_api import expect, sync_playwright
-from workspace.models import Comment, CustomField, Installation, KnowledgePage, Mail, Mailbox, Membership, Project, Space, Sprint, Task
+from workspace.models import Attachment, Comment, CustomField, Installation, KnowledgePage, Mail, MailChoice, Mailbox, Membership, Postbox, Project, Space, Sprint, Task
 
 # Playwright runs an event loop in this thread, which Django would otherwise take for asynchronous code.
 os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"]="true"
@@ -145,6 +145,63 @@ class BrowserChecks(StaticLiveServerTestCase):
         self.look(page,"email-refused","phone")
         self.assertFalse(Mailbox.objects.exists())
 
+    def test_backup_and_restore(self):
+        space=self.set_up()
+        work=Project.objects.create(space=space,name="Campground App")
+        page=KnowledgePage.objects.create(project=work,title="Site map",body="Émile 🦆")
+        # Larger than one piece, so that it travels in several.
+        data=os.urandom(3_900_000)
+        Attachment.objects.create(project=work,page=page,name="map.bin",size=len(data),data=data)
+        self.page.goto(f"/spaces/{space.pk}/settings/")
+        with self.page.expect_download() as waiting: self.page.get_by_role("button",name="Download backup").click()
+        file=waiting.value
+        self.assertRegex(file.suggested_filename,r"^mad-mallard-[0-9-]+\.jsonl\.gz$")
+        expect(self.page.get_by_text("Done. The file is")).to_be_visible()
+        self.look(self.page,"backup-made","desktop")
+        self.page.goto("/settings/")
+        self.page.get_by_role("link",name="Restore from a file").click()
+        self.page.set_viewport_size(SIZES["phone"])
+        self.look(self.page,"restore","phone")
+        self.page.set_viewport_size(SIZES["desktop"])
+        self.page.get_by_label("Backup file").set_input_files(file.path())
+        self.page.get_by_role("button",name="Restore").click()
+        expect(self.page.get_by_text("“Mad Mallard” is restored.")).to_be_visible()
+        self.look(self.page,"restored","desktop")
+        made=Space.objects.exclude(pk=space.pk).get()
+        found=Attachment.objects.get(project__space=made)
+        self.assertEqual((bytes(found.data)==data,found.page.body),(True,"Émile 🦆"))
+        self.page.get_by_role("link",name="Open it").click()
+        expect(self.page.get_by_text("Campground App").last).to_be_visible()
+
+    def test_forgotten_password(self):
+        self.set_up()
+        # Set up, but at rest, so that no check tries to reach a mail server.
+        Postbox.objects.create(provider="gmail",address="desk@example.com",username="desk@example.com",password="x",smtp_host="smtp.gmail.com",site=self.live_server_url,since=timezone.now(),busy=timezone.now()+timedelta(hours=1))
+        for size in SIZES:
+            other=self.visitor(size)
+            other.goto("/")
+            other.get_by_role("link",name="Forgot your password?").click()
+            self.look(other,"password-forgot",size)
+            other.get_by_label("Username or email").fill("greg")
+            other.get_by_role("button",name="Send link").click()
+            expect(other.get_by_role("heading",name="Check your email")).to_be_visible()
+            self.look(other,"password-sent",size)
+            from workspace.post import new_password
+            user=Membership.objects.get().user
+            address=new_password(Postbox.objects.get(),user).get_content().split("here:\n")[1].split("\n")[0]
+            other.goto(address)
+            self.look(other,"password-new",size)
+            for box in other.locator("input[type=password]").all(): box.fill(f"Brand-new-{size}-1!")
+            other.get_by_role("button",name="Save password").click()
+            expect(other.get_by_text("Your new password is saved")).to_be_visible()
+            other.get_by_label("Username").fill("greg")
+            other.get_by_label("Password").fill(f"Brand-new-{size}-1!")
+            self.look(other,"password-saved",size)
+            other.get_by_role("button",name="Sign in").click()
+            expect(other.get_by_role("heading",name="Overview")).to_be_visible()
+            other.goto(address)
+            self.look(other,"password-used",size)
+
     def test_api_page(self):
         self.set_up()
         self.page.goto("/api/")
@@ -179,7 +236,9 @@ class BrowserChecks(StaticLiveServerTestCase):
         doc=KnowledgePage.objects.create(project=desk,title="Gate codes",body="Your code is on your **receipt**.",public=True)
         space.webhooks.create(url="https://paperclip.example.com/api/plugins/madmallard.mallarddesk/webhooks/changes",secret="x"*40,problem="It didn't answer within 3 seconds.",failing=request.created,retry_at=request.created)
         space.webhooks.create(url="https://example.com/changes",secret="x"*40,delivered=request.created)
-        pages={"overview":"/","workspace":f"/spaces/{space.pk}/","apps":f"/spaces/{space.pk}/integrations/","site-settings":"/settings/","api":"/api/","email":f"/projects/{desk.pk}/email/"}
+        Postbox.objects.create(provider="gmail",address="desk@example.com",username="desk@example.com",password="x",smtp_host="smtp.gmail.com",site="http://localhost",since=timezone.now(),busy=timezone.now()+timedelta(hours=1),problem="smtp.gmail.com didn't answer in time.",retry_at=timezone.now())
+        MailChoice.objects.create(user=user,how="daily")
+        pages={"account":"/account/","workspace-settings":f"/spaces/{space.pk}/settings/","site-email":"/settings/email/","overview":"/","workspace":f"/spaces/{space.pk}/","apps":f"/spaces/{space.pk}/integrations/","site-settings":"/settings/","api":"/api/","email":f"/projects/{desk.pk}/email/"}
         for name,p in (("work",work),("desk",desk)): pages|={f"{name}-board":f"/projects/{p.pk}/?view=board",f"{name}-settings":f"/projects/{p.pk}/settings/",f"{name}-reports":f"/projects/{p.pk}/reports/",f"{name}-new":f"/projects/{p.pk}/new/",f"{name}-docs":f"/projects/{p.pk}/knowledge/"}
         pages|={"work-filters":f"/projects/{work.pk}/?{fields[work]['Rig']}=Trailer","backlog":f"/projects/{work.pk}/planning/","task":f"/projects/{work.pk}/tasks/{task.pk}/","desk-queue":f"/projects/{desk.pk}/","desk-resolved":f"/projects/{desk.pk}/?queue=resolved","request":f"/projects/{desk.pk}/tasks/{request.pk}/","doc":f"/projects/{desk.pk}/knowledge/{doc.pk}/","help":"/help/front-desk/","help-request":f"/help/request/{request.track}/","help-article":f"/help/front-desk/articles/{doc.pk}/"}
         for size,shape in SIZES.items():

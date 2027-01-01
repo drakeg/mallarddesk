@@ -40,3 +40,20 @@ Under a help desk's Settings, choose Set up email. Any mailbox with IMAP and SMT
 - **Changing SECRET_KEY, or the database password where the key comes from it:** saved mailbox passwords can't be read any more. The mailbox page says so; type the password again.
 - **Links in emails** lead to the address that was open when the mailbox was saved. Save it again after moving to another domain.
 - **What was left out** of a request, such as files that are too large, is still in the mailbox.
+
+## Email to your team
+A site administrator opens Settings, then Email to your team. It uses a mailbox you already have to send notifications and links for a forgotten password. It may be the same account as a help desk's. It only sends, so IMAP isn't needed. Gmail needs an app password, as above.
+
+- Each person chooses under Your account: as they come in, once a day after 8:00 in the site's timezone, or never. Accounts without an email address get nothing.
+- Email goes out when a page is open, an app calls, or `/mail/run/` or `run_mail` runs, just like help desk email. Daily emails need one of these in the morning.
+- A link for a new password works once, for two hours. Without email, or if the administrator is locked out, run `python manage.py changepassword <username>`.
+- After moving to another domain, save the mailbox again, because links lead to the address that was open then.
+
+## Backup and restore
+**In the browser:** a workspace's owner or admin opens its Settings and chooses Download backup. A site administrator chooses Restore from a file under Settings. Restoring always makes a new workspace and changes nothing that is there. Keep the page open until it says it is done.
+
+**From a scheduler:** `python manage.py backup /backups` writes a file for each workspace, and `python manage.py restore <file> --owner <username>` reads one. With Docker Compose: `docker compose exec web python manage.py backup /tmp/backups`, then `docker compose cp web:/tmp/backups .`
+
+**What is in it:** projects, columns, fields, tasks, requests, sprints, comments, history, pages and their versions, files, saved replies and filters. People are matched by user name and email; where there is no such account, their name stays on what they wrote. **What is not:** passwords, connected apps, webhooks, mailboxes, invitations, notifications and unpublished drafts.
+
+The file is gzip over lines of JSON and isn't encrypted. It holds customers' names and addresses, so store it accordingly. For the whole database, accounts included, use `pg_dump`.

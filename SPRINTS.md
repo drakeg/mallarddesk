@@ -38,6 +38,7 @@ Acceptance: a customer sends, follows and reopens a request without an account, 
 
 ## Sprint 4 — Collaboration and integration
 Goal: teams and authorized automation work together without manual duplication.
+Increment: notifications and password links by email, people, due dates and backlog order in the API, workspace backup and restore, and project exports. Next: email through a real provider, audit records, automatic backups on hosted sites, branding.
 - IN-401: comments, mentions, notifications, activity and preferences.
 - IN-402: versioned REST API, OpenAPI, scoped tokens, rate limits, audit records.
 - IN-403: GitHub/GitLab integration, signed webhooks, retry/idempotency, scoped MCP and CLI.

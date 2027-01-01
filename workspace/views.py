@@ -317,7 +317,7 @@ def setup(request):
         return redirect("space",pk=space.pk)
     return render(request,"setup.html",{"form":form})
 
-from .models import SiteConfiguration
+from .models import Postbox, SiteConfiguration
 from zoneinfo import available_timezones
 
 class SiteConfigurationForm(forms.ModelForm):
@@ -339,4 +339,4 @@ def configuration(request):
     if request.method == "POST" and form.is_valid():
         form.save()
         return redirect("configuration")
-    return render(request,"configuration.html",{"form":form})
+    return render(request,"configuration.html",{"form":form,"postbox":Postbox.objects.first()})

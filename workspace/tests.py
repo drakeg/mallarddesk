@@ -612,7 +612,11 @@ class AccountTests(TestCase):
     def test_details_and_password(self):
         user=get_user_model().objects.create_user("greg",password="Old-password-123!")
         self.client.force_login(user)
-        self.client.post("/account/",{"first_name":"Greg","email":"greg@example.com","username":"root","is_superuser":"on"})
+        self.client.post("/account/",{"first_name":"Greg","email":"greg@example.com"})
+        user.refresh_from_db()
+        # A new password can be sent there, so an open screen alone must not be enough.
+        self.assertEqual((user.first_name,user.email),("",""))
+        self.client.post("/account/",{"first_name":"Greg","email":"greg@example.com","current":"Old-password-123!","username":"root","is_superuser":"on"})
         user.refresh_from_db()
         self.assertEqual((user.username,user.first_name,user.email,user.is_superuser),("greg","Greg","greg@example.com",False))
         new={"form":"password","new_password1":"New-password-456!","new_password2":"New-password-456!"}

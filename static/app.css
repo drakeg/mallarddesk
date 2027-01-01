@@ -172,3 +172,5 @@ main{padding:20px 16px;gap:20px}footer{padding:16px}h1{font-size:23px}
 .params{width:100%;border-collapse:collapse;font-size:14px}.params caption{padding-bottom:4px;text-align:left;font-weight:600}.params :is(th,td){padding:8px 12px 8px 0;border-top:1px solid var(--line);text-align:left;vertical-align:top;font-weight:400}.params th{width:38%}.params th small{display:block;overflow-wrap:anywhere}.params code{overflow-wrap:anywhere}
 .panel>h2+.params,.panel>.muted+.params{margin-top:12px}[id]{scroll-margin-top:70px}
 @media(max-width:800px){.call{grid-template-columns:minmax(0,1fr)}}
+
+.form>[role=status]:empty{display:none}.row.export{flex-wrap:wrap;gap:4px 16px}.row.export .grow{flex:1 1 240px}

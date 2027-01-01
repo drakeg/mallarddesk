@@ -9,6 +9,12 @@
 - PR #2 merged: Renovate configuration.
 - Sprint 1 remains in progress; no production-ready release or tagged version is asserted.
 
+- Notifications by email: as they come in, once a day or never, as each person chooses. A burst becomes one email, and what was read in the app is left out. A site administrator sets it up under Settings with a mailbox you already have.
+- A forgotten password can be replaced with a link by email. Changing your email address now asks for your password.
+- API: `assignee_id`, `due`, `before_id` and `after_id` on tasks, `position` and `due` in answers, lists by assignee or in backlog order, and `/members/`. Existing calls work as before.
+- Backup of a workspace as one file, restore into a new workspace, and the commands `backup` and `restore`. Tasks export as CSV and pages as Markdown.
+- Migration 0019 only adds tables and one column. Notifications from before email is turned on are never emailed.
+
 ## Release policy
 Use semantic versioning; initial pilot target 0.1.0 after Sprint 1 and Sprint 2 acceptance and security gates. Document features, fixes, migrations, compatibility, known issues and rollback. Publish only after verified CI and deployment checks. Preserve data on upgrade; test restoration before destructive migrations.
 
