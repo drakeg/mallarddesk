@@ -319,6 +319,8 @@ class Notification(models.Model):
     text = models.CharField(max_length=300)
     url = models.CharField(max_length=200)
     read = models.BooleanField(default=False)
+    # Sent by email too, or given up on.
+    emailed = models.BooleanField(default=False,db_default=False)
     created = models.DateTimeField(auto_now_add=True)
 
 class SavedFilter(models.Model):
@@ -341,3 +343,5 @@ class SavedReply(models.Model):
 
 from .webhooks import Webhook, WebhookEvent
 from .mail import Mailbox, Mail
+from .post import Postbox, MailChoice, ResetRequest
+from .backup import Restore

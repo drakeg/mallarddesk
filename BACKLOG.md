@@ -16,30 +16,31 @@ Status: ready = actionable; planned = dependency not complete. IDs map to SPRINT
 | AG-301 | P1 | Done | Types, epics, subtasks, points, links, custom columns, saved filters, own fields | Sprint 2 |
 | AG-302 | P1 | Done | Backlog and sprint planning | AG-301 |
 | AG-303 | P1 | Done | Delivery reports | AG-302 |
-| IN-401 | P1 | In progress | Comments, mentions, notifications (done); notifications by email, and preferences | Sprint 3 |
-| IN-402 | P1 | In progress | REST API with sprints, OpenAPI and scoped credentials (done); audit records | Sprint 3 |
+| IN-401 | P1 | Done | Comments, mentions, notifications, in the app and by email, with a choice for each person | Sprint 3 |
+| IN-402 | P1 | In progress | REST API with sprints, people, due dates, order, OpenAPI and scoped credentials (done); audit records | Sprint 3 |
 | IN-403 | P1 | Planned | SCM, MCP and CLI (webhooks are done) | IN-402 |
 | IN-404 | P2 | Planned | Concurrent document editing | KB-203 |
 | HD-601 | P1 | Done | Help desk: queues, customer form, private request page, response times | AG-301 |
 | HD-602 | P1 | Done | Help desk: public help articles, saved replies, files on requests, numbers, satisfaction | HD-601 |
 | HD-603 | P2 | Done | Requests and replies by email, through a mailbox the team already has | HD-602 |
 | OP-501 | P1 | Planned | Migration | Sprint 4 |
-| OP-502 | P1 | Planned | Backup/export and branding | Sprint 4 |
+| OP-502 | P1 | In progress | Backup, restore and export (done); branding | Sprint 4 |
 | OP-503 | P1 | Planned | Deployment matrix and hardening | OP-502 |
 | OP-504 | P1 | Planned | Pilot and commercial validation | OP-503 |
 
 ## Known gaps
-- Email is for help desks only: people see their own notifications only in the app.
+- Email to people was tested with a stand-in for the mail server, not yet through a real provider. A bounced notification is only noticed when the server refuses it at once.
+- Backups are made by hand, or by running the `backup` command from a scheduler. A hosted site has no automatic backup yet.
+- A backup leaves out drafts, webhooks, connected apps, mailboxes and email threading. Only a site administrator can restore one.
 - Mail is checked while someone has a page open or an app is connected. For nights, a free scheduler has to open /mail/run/, or `run_mail` has to run, as it does in Compose.
 - Mailboxes need IMAP and SMTP with a password. Accounts that only allow a sign-in window, such as Outlook.com, don't work yet.
 - Email was tested against Dovecot and a local SMTP server, not yet against Gmail or another provider.
 - Response times count nights and weekends.
 - Burndown and planned-against-finished numbers start with the first sprint started after this release. Work moved out of a sprint while it runs leaves its burndown.
-- The API can't assign people, set due dates or change a sprint's order yet.
 - Development server, debug mode and default credentials: local testing only.
 - Django admin is global staff administration, not delegated workspace administration.
 - The main workflows are checked in a browser in CI, on desktop and phone sizes. No screen reader test has been done.
-- No password reset by email: the site administrator sets a new password in Administration.
+- Without email set up, only the site administrator can set a new password, in Administration. Email addresses aren't confirmed.
 - Tasks, pages and projects can't be deleted. Pages and projects can be archived; tasks only with their project.
 - Pages are listed by title; there is no hand-made order yet.
 - Drafts are saved by hand, not automatically. Files and drafts are not in the API yet.

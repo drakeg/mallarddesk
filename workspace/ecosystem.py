@@ -2,7 +2,7 @@
 import hashlib
 import json
 import secrets
-from datetime import timedelta
+from datetime import date, timedelta
 from django.db import models, transaction, IntegrityError
 from django.db.models import Q, F
 from django.http import JsonResponse
@@ -104,7 +104,21 @@ def own_values(task):
     from .custom import rows
     return {field.name: value for field, value in rows(task)}
 
-EXTRA = {"type", "points", "parent_id", "sprint_id", "fields"}
+ORDER = {"before_id", "after_id"}
+EXTRA = {"type", "points", "parent_id", "sprint_id", "fields", "assignee_id", "due"} | ORDER
+
+def neighbor(body, project, task):
+    """The task that this one goes in front of or behind, and what is wrong, if anything."""
+    given = ORDER & set(body)
+    if not given: return None, ""
+    if len(given) > 1: return None, "Send before_id or after_id, not both"
+    found = project.task_set.filter(pk=whole(body[given.pop()])).exclude(pk=task.pk).first()
+    return found, "" if found else "There is no other task with that ID in this project"
+
+def reorder(body, project, task, other):
+    from .views import rank
+    if "before_id" in body: rank(project, task, before=str(other.pk))
+    else: rank(project, task, after=other)
 
 def place(body, project, task):
     """Puts type, points, parent and the project's own fields on a task that isn't saved yet. Returns what is wrong, if anything."""
@@ -141,6 +155,20 @@ def place(body, project, task):
         # A completed sprint keeps what it had.
         if sprint != task.sprint and "closed" in (sprint and sprint.state, task.sprint and task.sprint.state): return "That sprint is completed"
         if task.type != "subtask": task.sprint = sprint
+    if "assignee_id" in body:
+        from .views import people
+        person = None
+        if body["assignee_id"] is not None:
+            person = people(project).filter(pk=whole(body["assignee_id"])).first()
+            if not person: return "That person isn't in this workspace. List its members to find the ID"
+        task.assignee = person
+    if "due" in body:
+        day = body["due"]
+        if day is not None:
+            try: day = date.fromisoformat(day) if isinstance(day, str) and len(day) == 10 else None
+            except ValueError: day = None
+            if not day: return "Invalid due. Send a date such as 2027-01-15, or null"
+        task.due = day
     if "fields" in body:
         values, wrong = from_api(project, body["fields"])
         if wrong: return wrong
@@ -154,6 +182,7 @@ def serialize_task(task):
             "key": task.label, "type": task.type, "points": task.points, "parent_id": str(task.parent_id) if task.parent_id else None,
             "sprint_id": str(task.sprint_id) if task.sprint_id else None,
             "assignee_id": str(task.assignee_id) if task.assignee_id else None,
+            "due": task.due.isoformat() if task.due else None, "position": task.position,
             "updated_at": task.updated.isoformat(),
             "references": [{"provider": r.provider, "external_id": r.external_id, "url": r.external_url} for r in task.external_references.all()]}
 
@@ -170,11 +199,20 @@ def tasks_api(request):
     if request.method == "GET":
         try:
             limit=int(request.GET.get("limit",100))
-            after=int(request.GET.get("after",0))
-            if not 1 <= limit <= 100 or after < 0: raise ValueError()
+            # In backlog order the place to go on from is a position and an ID.
+            spot,_,after=request.GET.get("after","0").rpartition(".")
+            spot,after=int(spot or 0),int(after)
+            if not 1 <= limit <= 100 or not 0 <= after < 10**18 or not 0 <= spot < 10**9: raise ValueError()
         except ValueError:
             return error("Invalid pagination")
-        tasks=Task.objects.select_related("project").prefetch_related("project__columns","project__custom_fields").filter(project__space=token.space,pk__gt=after)
+        tasks=Task.objects.select_related("project").prefetch_related("project__columns","project__custom_fields").filter(project__space=token.space)
+        ordered="order" in request.GET
+        if ordered and (request.GET["order"]!="backlog" or "project_id" not in request.GET): return error("Use order=backlog together with project_id")
+        tasks=tasks.filter(Q(position__gt=spot)|Q(position=spot,pk__gt=after)) if ordered else tasks.filter(pk__gt=after)
+        if "assignee_id" in request.GET:
+            wanted=request.GET["assignee_id"]
+            if wanted!="none" and not whole(wanted): return error("Invalid assignee")
+            tasks=tasks.filter(assignee=None if wanted=="none" else whole(wanted))
         if "status" in request.GET:
             status=request.GET["status"]
             if status not in dict(Task.STATES): return error("Invalid status")
@@ -195,8 +233,9 @@ def tasks_api(request):
             except ValueError: since=None
             if not since or timezone.is_naive(since): return error("Invalid updated_since")
             tasks=tasks.filter(updated__gte=since)
-        items=list(tasks.prefetch_related("external_references").order_by("pk")[:limit+1])
-        return JsonResponse({"version":"1","items":[serialize_task(t) for t in items[:limit]],"next_after":str(items[limit-1].pk) if len(items)>limit else None})
+        items=list(tasks.prefetch_related("external_references").order_by(*(["position"] if ordered else []),"pk")[:limit+1])
+        last=items[limit-1] if len(items)>limit else None
+        return JsonResponse({"version":"1","items":[serialize_task(t) for t in items[:limit]],"next_after":None if not last else f"{last.position}.{last.pk}" if ordered else str(last.pk)})
     if len(request.body)>262144: return error("Request too large",413)
     try:
         body = json.loads(request.body)
@@ -223,9 +262,11 @@ def tasks_api(request):
         return error("Invalid reference")
     task = Task(project=project, title=title.strip(), description=description, status=status, priority=priority)
     with transaction.atomic():
-        if ref or "sprint_id" in body:
+        if ref or {"sprint_id", *ORDER} & set(body):
             Project.objects.select_for_update().get(pk=project.pk)
         wrong = place(body, project, task)
+        other, lost = neighbor(body, project, task)
+        wrong = wrong or lost
         if wrong:
             return error(wrong)
         if ref:
@@ -234,10 +275,32 @@ def tasks_api(request):
             if existing:
                 return JsonResponse({"version": "1", "item": serialize_task(existing), "replayed": True})
         task.save()
+        if other: reorder(body, project, task, other)
+        if task.assignee: told(task, token)
         if ref:
             ExternalReference.objects.create(task=task, provider=ref["provider"], external_id=ref["external_id"], external_url=ref["url"])
         TaskEvent.objects.create(task=task, action=f"Created via {token.name}")
     return JsonResponse({"version": "1", "item": serialize_task(task)}, status=201)
+
+def told(task, token):
+    from .work import notify
+    notify([task.assignee], None, f"{token.name} assigned you {task.label} {task.title}", task)
+
+@csrf_exempt
+@require_http_methods(["GET"])
+def members_api(request):
+    """Who can be assigned work. Email addresses stay private."""
+    token = authenticate(request, "tasks:read")
+    if isinstance(token, JsonResponse):
+        token["Retry-After"] = "60"
+        return token
+    if not token:
+        return error("Unauthorized", 401)
+    after = request.GET.get("after", "0")
+    if not after.isascii() or not after.isdecimal() or len(after) > 18: return error("Invalid cursor")
+    found = list(Membership.objects.filter(space=token.space, user__is_active=True, user__gt=after).select_related("user").order_by("user")[:101])
+    return JsonResponse({"version": "1", "items": [{"id": str(m.user_id), "username": m.user.username, "name": m.user.get_full_name(), "role": m.role} for m in found[:100]],
+                         "next_after": str(found[99].user_id) if len(found) > 100 else None})
 
 @csrf_exempt
 @require_http_methods(["GET", "PATCH"])
@@ -270,18 +333,25 @@ def task_api(request, task_id):
         return error("Invalid description")
     with transaction.atomic():
         # Held first, as planning does, so that a sprint can't be completed meanwhile.
-        if "sprint_id" in body: Project.objects.select_for_update().get(pk=task.project_id)
+        if {"sprint_id", *ORDER} & set(body): Project.objects.select_for_update().get(pk=task.project_id)
         task=Task.objects.select_for_update().get(pk=task.pk)
         expected=request.headers.get("If-Unmodified-Since-Version")
         if expected and expected != task.updated.isoformat():
             return error("Task changed; reload before updating",409)
+        assigned=task.assignee_id
         wrong=place(body,task.project,task)
+        other,lost=neighbor(body,task.project,task)
+        wrong=wrong or lost
         if wrong: return error(wrong)
+        if other: reorder(body,task.project,task,other)
+        # As in the app, a new place in the order alone is not a change to the task.
+        if set(body)<=ORDER: return JsonResponse({"version": "1", "item": serialize_task(task)})
         plain=[k for k in body if k not in EXTRA]
         for k in plain:
             setattr(task,k,body[k].strip() if k=="title" else body[k])
-        task.save(update_fields=[*plain,"type","points","parent","sprint","custom","updated"])
+        task.save(update_fields=[*plain,"type","points","parent","sprint","custom","assignee","due","updated"])
         if {"type","parent_id","sprint_id"} & set(body): task.children.filter(type="subtask").update(sprint=task.sprint)
+        if task.assignee_id and task.assignee_id!=assigned: told(task,token)
         TaskEvent.objects.create(task=task,action=f"Updated via {token.name}")
     return JsonResponse({"version": "1", "item": serialize_task(task)})
 

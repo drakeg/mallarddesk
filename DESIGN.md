@@ -34,3 +34,6 @@ Own fields sit under the built-in ones in Details and save themselves the same w
 
 ## Email and the API page
 Whether a reply was emailed stands in the gray line above it, in words; only "Email not delivered" is red. The mailbox and when it was last checked are one quiet line above the queues. The API page is one column of panels with a row for each call that opens in place: words and tables on the left, examples on the right, stacked on phones. It has no side panel.
+
+## Email and backup pages
+Email settings for the site follow the help desk's mailbox page. Long jobs such as a backup say how far they are in one gray line under their button, and in red only when they failed. Choices of one among few, such as which emails to get, are radio buttons with full sentences.

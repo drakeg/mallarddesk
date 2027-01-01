@@ -19,7 +19,7 @@ Local development: run `docker compose up -d --build`, then open http://localhos
 - [Agent instructions](AGENTS.md)
 - [Release history](RELEASES.md)
 
-Status: project management (work items, epics, backlog, sprints, boards) and a help desk with a customer request form are in place, with reports, board columns of your own, saved filters, saved replies, files on requests, satisfaction ratings, fields of your own, a public help center, and requests and replies by email through a mailbox you already have. Documentation has Markdown pages in a tree, versions you can compare and restore, and links between pages and tasks; it also has files, Mermaid diagrams, templates and private drafts. No production release has been published.
+Status: project management (work items, epics, backlog, sprints, boards) and a help desk with a customer request form are in place, with reports, board columns of your own, saved filters, saved replies, files on requests, satisfaction ratings, fields of your own, a public help center, and requests and replies by email through a mailbox you already have. People get their notifications by email if they like, and can replace a forgotten password by themselves. A workspace can be backed up to one file and restored, and projects export as CSV and Markdown. Documentation has Markdown pages in a tree, versions you can compare and restore, and links between pages and tasks; it also has files, Mermaid diagrams, templates and private drafts. No production release has been published.
 
 ## Paperclip and ecosystem integration
 

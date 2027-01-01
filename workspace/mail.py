@@ -268,6 +268,14 @@ def waiting(project=None):
 
 BUSY=re.compile(r"limit|quota|rate|too many|try again|5\.4\.5",re.I)
 
+REFUSALS=(smtplib.SMTPResponseException,smtplib.SMTPRecipientsRefused,smtplib.SMTPNotSupportedError,UnicodeError,ValueError)
+
+def refusal(problem):
+    """Whether the server's no to one message is final, and its reason."""
+    code,words=next(iter(problem.recipients.values())) if isinstance(problem,smtplib.SMTPRecipientsRefused) else (getattr(problem,"smtp_code",550),getattr(problem,"smtp_error",b""))
+    words=letters.line(words.decode("utf-8","replace") if isinstance(words,bytes) else words)
+    return code>=500 and not BUSY.search(words),f"The mail server said: {words[:180]}" if words else "The address can't be used."
+
 def send_waiting(box,until):
     rows=list(waiting(box.project).select_related("task__project","task__assignee","comment").order_by("pk")[:BATCH])
     if not rows: return
@@ -282,12 +290,10 @@ def send_waiting(box,until):
             server=server or sender(box)
             try: server.send_message(note,box.address,[mail.task.customer_email])
             except smtplib.SMTPServerDisconnected: raise Trouble(f"{box.smtp_host} closed the connection.")
-            except (smtplib.SMTPResponseException,smtplib.SMTPRecipientsRefused,smtplib.SMTPNotSupportedError,UnicodeError,ValueError) as problem:
-                code,words=next(iter(problem.recipients.values())) if isinstance(problem,smtplib.SMTPRecipientsRefused) else (getattr(problem,"smtp_code",550),getattr(problem,"smtp_error",b""))
-                words=letters.line(words.decode("utf-8","replace") if isinstance(words,bytes) else words)
-                why=f"The mail server said: {words[:180]}" if words else "The address can't be used."
+            except REFUSALS as problem:
+                final,why=refusal(problem)
                 late=timezone.now()-mail.created>GIVE_UP
-                if late or (code>=500 and not BUSY.search(words)): undelivered(mail,why)
+                if late or final: undelivered(mail,why)
                 else: Mail.objects.filter(pk=mail.pk).update(problem=why[:250],tries=mail.tries+1,retry_at=timezone.now()+WAITS[min(mail.tries,len(WAITS)-1)])
             else: Mail.objects.filter(pk=mail.pk).update(sent=timezone.now(),problem="",tries=mail.tries+1)
     except OSError as problem: raise plainly(box.smtp_host,problem)
@@ -446,6 +452,8 @@ def run(budget=20,most=3):
     """Send what waits and look for new mail, where that is due."""
     if not possible(): return
     until=time.monotonic()+budget
+    from . import post
+    post.work(until)
     for box in due().select_related("project__space").order_by(models.F("checked").asc(nulls_first=True))[:most]:
         if time.monotonic()>until: return
         work(box,until)
@@ -481,15 +489,52 @@ def run_now(request):
 
 def pending(request):
     """Lets a page ask for /mail/run/ after it has loaded, so that nobody waits for a mail server."""
+    # Always, or the page would show whether there is such an account.
+    if request.path==reverse("password_sent"): return {"mail_due":possible()}
     if not (request.path.startswith("/help/") or getattr(request,"user",None) and request.user.is_authenticated) or not possible(): return {}
-    return {"mail_due":due().exists()}
+    from . import post
+    return {"mail_due":due().exists() or post.due()}
 
 # Setting it up
 
 PROVIDERS={"gmail":("Gmail or Google Workspace","smtp.gmail.com","imap.gmail.com"),"icloud":("iCloud Mail","smtp.mail.me.com","imap.mail.me.com"),"yahoo":("Yahoo Mail","smtp.mail.yahoo.com","imap.mail.yahoo.com"),"fastmail":("Fastmail","smtp.fastmail.com","imap.fastmail.com"),"other":("Another provider",None,None)}
 HOST=re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
-class MailboxForm(forms.ModelForm):
+class ServerRules:
+    """What every form for a mailbox shares: known providers, and care with a saved password."""
+    KINDS=("smtp","imap")
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.before={k:getattr(self.instance,k) for k in self.fields if k in ("password","username","smtp_host","smtp_port","imap_host","imap_port")} if self.instance.pk else {}
+        self.initial["password"]=""
+        if self.initial.get("username")==self.initial.get("address"): self.initial["username"]=""
+        for key,value in (("smtp_port",465),("imap_port",993),("folder","INBOX")): self.initial.setdefault(key,value)
+        if self.before: self.fields["password"].help_text="Leave empty to keep the one you saved."
+        for key in {"smtp_host","imap_host","username","address"}&set(self.fields): self.fields[key].widget.attrs.update(autocapitalize="none",spellcheck="false",autocomplete="off")
+    def main(self): return [self[k] for k in self.MAIN]
+    def more(self): return [self[k] for k in self.fields if k not in self.MAIN]
+    @property
+    def more_open(self): return self["provider"].value()=="other" or any(self.errors.get(k) for k in self.fields if k not in self.MAIN)
+    def clean(self):
+        data=super().clean()
+        data["username"]=(data.get("username") or data.get("address") or "").strip()
+        if not data["username"].isprintable(): self.add_error("username","Use letters, digits and signs only.")
+        _,smtp,imap=PROVIDERS.get(data.get("provider"),PROVIDERS["other"])
+        if smtp: data.update({k:v for k,v in {"smtp_host":smtp,"smtp_port":465,"imap_host":imap,"imap_port":993}.items() if k in self.fields})
+        for kind in self.KINDS:
+            if not data.get(kind+"_host"): self.add_error(kind+"_host","Your provider's help pages name this server.")
+            elif not HOST.fullmatch(data[kind+"_host"]): self.add_error(kind+"_host","Type only the server's name, such as mail.example.com.")
+            data[kind+"_port"]=data.get(kind+"_port") or (465 if kind=="smtp" else 993)
+        # Google shows it in groups of four.
+        password=data.get("password","").replace(" ","") if data.get("provider")=="gmail" else data.get("password","")
+        same=self.before and all(self.before[k]==data.get(k) for k in self.before if k!="password")
+        if password: data["password"]=seal(password)
+        elif same: data["password"]=self.before["password"]
+        # Otherwise someone could send the saved password to a server of their own.
+        else: self.add_error("password","Type the password again, because the user name or server changed." if self.before else "Type the password.")
+        return data
+
+class MailboxForm(ServerRules,forms.ModelForm):
     provider=forms.ChoiceField(label="Where the mailbox is",choices=[(k,v[0]) for k,v in PROVIDERS.items()])
     password=forms.CharField(label="App password",max_length=500,required=False,strip=True,widget=forms.PasswordInput(attrs={"autocomplete":"new-password"}))
     username=forms.CharField(label="User name, if it isn't the address",max_length=254,required=False)
@@ -504,40 +549,10 @@ class MailboxForm(forms.ModelForm):
         fields=["address","provider","password","username","folder","smtp_host","smtp_port","imap_host","imap_port","tell_solved"]
         labels={"address":"Address that customers write to","tell_solved":"Email customers when their request is resolved, and ask how it went"}
         help_texts={"address":"Best a mailbox of its own, because every new message in it becomes a request."}
-    def __init__(self,*args,**kwargs):
-        super().__init__(*args,**kwargs)
-        self.before={k:getattr(self.instance,k) for k in ("password","username","smtp_host","smtp_port","imap_host","imap_port")} if self.instance.pk else {}
-        self.initial["password"]=""
-        if self.initial.get("username")==self.initial.get("address"): self.initial["username"]=""
-        for key,value in (("smtp_port",465),("imap_port",993),("folder","INBOX")): self.initial.setdefault(key,value)
-        if self.before: self.fields["password"].help_text="Leave empty to keep the one you saved."
-        for key in ("smtp_host","imap_host","username","address"): self.fields[key].widget.attrs.update(autocapitalize="none",spellcheck="false",autocomplete="off")
-    def main(self): return [self[k] for k in self.MAIN]
-    def more(self): return [self[k] for k in self.fields if k not in self.MAIN]
-    @property
-    def more_open(self): return self["provider"].value()=="other" or any(self.errors.get(k) for k in self.fields if k not in self.MAIN)
     def clean_folder(self):
         folder=self.cleaned_data["folder"] or "INBOX"
         if not folder.isascii() or not folder.isprintable(): raise forms.ValidationError("Use a folder with plain letters in its name.")
         return folder
-    def clean(self):
-        data=super().clean()
-        data["username"]=(data.get("username") or data.get("address") or "").strip()
-        if not data["username"].isprintable(): self.add_error("username","Use letters, digits and signs only.")
-        _,smtp,imap=PROVIDERS.get(data.get("provider"),PROVIDERS["other"])
-        if smtp: data.update(smtp_host=smtp,smtp_port=465,imap_host=imap,imap_port=993)
-        for kind in ("smtp","imap"):
-            if not data.get(kind+"_host"): self.add_error(kind+"_host","Your provider's help pages name this server.")
-            elif not HOST.fullmatch(data[kind+"_host"]): self.add_error(kind+"_host","Type only the server's name, such as mail.example.com.")
-            data[kind+"_port"]=data.get(kind+"_port") or (465 if kind=="smtp" else 993)
-        # Google shows it in groups of four.
-        password=data.get("password","").replace(" ","") if data.get("provider")=="gmail" else data.get("password","")
-        same=self.before and all(self.before[k]==data.get(k) for k in self.before if k!="password")
-        if password: data["password"]=seal(password)
-        elif same: data["password"]=self.before["password"]
-        # Otherwise someone could send the saved password to a server of their own.
-        else: self.add_error("password","Type the password again, because the user name or server changed." if self.before else "Type the password.")
-        return data
 
 @login_required
 def mailbox(request,pk):
